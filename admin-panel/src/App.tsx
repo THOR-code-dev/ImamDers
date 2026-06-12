@@ -1,0 +1,1230 @@
+import React, { useEffect, useState } from 'react';
+import { supabase } from './lib/supabase';
+
+// Types
+type UserRole = 'super_admin' | 'school_admin' | 'teacher' | 'parent';
+
+type Profile = {
+  id: string;
+  full_name: string | null;
+  role: UserRole;
+  email?: string;
+  assigned_schools?: { id: string; name: string }[];
+};
+
+type School = {
+  id: string;
+  name: string;
+  class_count?: number;
+  teacher_count?: number;
+};
+
+type ClassItem = {
+  id: string;
+  name: string;
+  school_id: string;
+  school_name?: string;
+  student_count?: number;
+  assigned_teachers?: { id: string; name: string }[];
+};
+
+type Student = {
+  id: string;
+  name: string;
+  code: string;
+  class_id: string;
+  class_name?: string;
+  school_name?: string;
+};
+
+type NotificationItem = {
+  id: string;
+  title: string;
+  message: string;
+  created_at: string;
+  student_name?: string;
+};
+
+const ROLES = [
+  { value: 'parent', label: 'Veli', color: 'badge-secondary' },
+  { value: 'teacher', label: 'Öğretmen', color: 'badge-success' },
+  { value: 'school_admin', label: 'Okul Müdürü', color: 'badge-info' },
+  { value: 'super_admin', label: 'Süper Admin', color: 'badge-danger' },
+];
+
+export default function App() {
+  const [session, setSession] = useState<any>(null);
+  const [userProfile, setUserProfile] = useState<Profile | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'schools' | 'users' | 'classes' | 'students' | 'notifications'>('dashboard');
+
+  // Login Form States
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [authLoading, setAuthLoading] = useState(false);
+
+  // Data States
+  const [schools, setSchools] = useState<School[]>([]);
+  const [users, setUsers] = useState<Profile[]>([]);
+  const [classes, setClasses] = useState<ClassItem[]>([]);
+  const [students, setStudents] = useState<Student[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [loadingData, setLoadingData] = useState(false);
+
+  // Stats
+  const [stats, setStats] = useState({
+    schools: 0,
+    classes: 0,
+    teachers: 0,
+    students: 0,
+    notifications: 0
+  });
+
+  // Modal / Form States
+  const [schoolModal, setSchoolModal] = useState(false);
+  const [newSchoolName, setNewSchoolName] = useState('');
+  const [savingSchool, setSavingSchool] = useState(false);
+
+  const [userModal, setUserModal] = useState<Profile | null>(null);
+  const [selectedRole, setSelectedRole] = useState<UserRole>('teacher');
+  const [savingUser, setSavingUser] = useState(false);
+
+  const [assignSchoolModal, setAssignSchoolModal] = useState<Profile | null>(null);
+  const [selectedSchool, setSelectedSchool] = useState('');
+
+  const [classModal, setClassModal] = useState(false);
+  const [newClassName, setNewClassName] = useState('');
+  const [classSchoolId, setClassSchoolId] = useState('');
+  const [savingClass, setSavingClass] = useState(false);
+
+  const [assignClassModal, setAssignClassModal] = useState<Profile | null>(null);
+  const [selectedClass, setSelectedClass] = useState('');
+
+  const [studentModal, setStudentModal] = useState(false);
+  const [newStudentName, setNewStudentName] = useState('');
+  const [studentClassId, setStudentClassId] = useState('');
+  const [savingStudent, setSavingStudent] = useState(false);
+
+  // Auth Listener
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+      if (session) {
+        fetchProfile(session.user.id);
+      } else {
+        setLoading(false);
+      }
+    });
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
+      if (session) {
+        fetchProfile(session.user.id);
+      } else {
+        setUserProfile(null);
+        setLoading(false);
+      }
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  const fetchProfile = async (uid: string) => {
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('id, full_name, role')
+        .eq('id', uid)
+        .single();
+
+      if (error || !data) {
+        setAuthError('Kullanıcı profili alınamadı.');
+        await supabase.auth.signOut();
+      } else {
+        setUserProfile(data as Profile);
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Fetch Dashboard Stats and Tab Data
+  useEffect(() => {
+    if (userProfile && userProfile.role === 'super_admin') {
+      fetchData();
+    }
+  }, [userProfile, activeTab]);
+
+  const fetchData = async () => {
+    setLoadingData(true);
+    try {
+      if (activeTab === 'dashboard') {
+        // Stats
+        const { count: schoolCount } = await supabase.from('schools').select('*', { count: 'exact', head: true });
+        const { count: classCount } = await supabase.from('classes').select('*', { count: 'exact', head: true });
+        const { count: studentCount } = await supabase.from('students').select('*', { count: 'exact', head: true });
+        const { count: teacherCount } = await supabase.from('profiles').select('*', { count: 'exact', head: true }).eq('role', 'teacher');
+        const { count: notifCount } = await supabase.from('notifications').select('*', { count: 'exact', head: true });
+        
+        setStats({
+          schools: schoolCount ?? 0,
+          classes: classCount ?? 0,
+          students: studentCount ?? 0,
+          teachers: teacherCount ?? 0,
+          notifications: notifCount ?? 0
+        });
+
+        // Last 5 notifications
+        const { data: lastNotifs } = await supabase
+          .from('notifications')
+          .select('id, title, message, created_at, students(name)')
+          .order('created_at', { ascending: false })
+          .limit(5);
+        
+        if (lastNotifs) {
+          setNotifications(lastNotifs.map((n: any) => ({
+            id: n.id,
+            title: n.title,
+            message: n.message,
+            created_at: n.created_at,
+            student_name: n.students?.name
+          })));
+        }
+      }
+
+      if (activeTab === 'schools') {
+        const { data: schoolsData } = await supabase.from('schools').select('id, name').order('name');
+        if (schoolsData) {
+          const enriched = await Promise.all(
+            schoolsData.map(async (s) => {
+              const { count: clCount } = await supabase.from('classes').select('*', { count: 'exact', head: true }).eq('school_id', s.id);
+              const { count: tCount } = await supabase.from('teacher_schools').select('*', { count: 'exact', head: true }).eq('school_id', s.id);
+              return { ...s, class_count: clCount ?? 0, teacher_count: tCount ?? 0 };
+            })
+          );
+          setSchools(enriched);
+        }
+      }
+
+      if (activeTab === 'users') {
+        const { data: profiles } = await supabase.from('profiles').select('id, full_name, role').order('full_name');
+        if (profiles) {
+          const enriched = await Promise.all(
+            profiles.map(async (p) => {
+              const table = p.role === 'school_admin' ? 'school_admins' : 'teacher_schools';
+              const { data: tsData } = await supabase.from(table).select('school_id').eq('user_id', p.id);
+              let assigned_schools: { id: string; name: string }[] = [];
+              if (tsData && tsData.length > 0) {
+                const { data: scData } = await supabase.from('schools').select('id, name').in('id', tsData.map((t: any) => t.school_id));
+                assigned_schools = scData ?? [];
+              }
+              return { ...p, assigned_schools };
+            })
+          );
+          setUsers(enriched);
+        }
+        // Load schools list for select modal
+        const { data: scList } = await supabase.from('schools').select('id, name').order('name');
+        if (scList) setSchools(scList);
+      }
+
+      if (activeTab === 'classes') {
+        const { data: classesData } = await supabase.from('classes').select('id, name, school_id, schools(name)').order('name');
+        if (classesData) {
+          const enriched = await Promise.all(
+            classesData.map(async (c: any) => {
+              const { count: stdCount } = await supabase.from('students').select('*', { count: 'exact', head: true }).eq('class_id', c.id);
+              // Get assigned teachers
+              const { data: tcData } = await supabase.from('teacher_classes').select('user_id').eq('class_id', c.id);
+              let assigned_teachers: { id: string; name: string }[] = [];
+              if (tcData && tcData.length > 0) {
+                const { data: prData } = await supabase.from('profiles').select('id, full_name').in('id', tcData.map((t: any) => t.user_id));
+                assigned_teachers = prData?.map((p: any) => ({ id: p.id, name: p.full_name || '' })) ?? [];
+              }
+              return {
+                id: c.id,
+                name: c.name,
+                school_id: c.school_id,
+                school_name: c.schools?.name,
+                student_count: stdCount ?? 0,
+                assigned_teachers
+              };
+            })
+          );
+          setClasses(enriched);
+        }
+        // Load schools list for select modal
+        const { data: scList } = await supabase.from('schools').select('id, name').order('name');
+        if (scList) setSchools(scList);
+      }
+
+      if (activeTab === 'students') {
+        const { data: stdData } = await supabase.from('students').select('id, name, code, class_id, classes(name, schools(name))').order('name');
+        if (stdData) {
+          setStudents(stdData.map((s: any) => ({
+            id: s.id,
+            name: s.name,
+            code: s.code,
+            class_id: s.class_id,
+            class_name: s.classes?.name,
+            school_name: s.classes?.schools?.name
+          })));
+        }
+        // Load classes for add student modal
+        const { data: clList } = await supabase.from('classes').select('id, name, schools(name)').order('name');
+        if (clList) {
+          setClasses(clList.map((c: any) => ({
+            id: c.id,
+            name: c.name,
+            school_id: '',
+            school_name: c.schools?.name
+          })));
+        }
+      }
+
+      if (activeTab === 'notifications') {
+        const { data: notifData } = await supabase.from('notifications').select('id, title, message, created_at, students(name)').order('created_at', { ascending: false });
+        if (notifData) {
+          setNotifications(notifData.map((n: any) => ({
+            id: n.id,
+            title: n.title,
+            message: n.message,
+            created_at: n.created_at,
+            student_name: n.students?.name
+          })));
+        }
+      }
+
+    } catch (e) {
+      console.error('Data Fetch Error:', e);
+    } finally {
+      setLoadingData(false);
+    }
+  };
+
+  // Auth Operations
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+    setAuthLoading(true);
+    try {
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) {
+        setAuthError('Giriş başarısız: ' + error.message);
+      }
+    } catch (err: any) {
+      setAuthError('Giriş hatası: ' + err.message);
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+  };
+
+  // CRUD Operations
+  const handleAddSchool = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newSchoolName.trim()) return;
+    setSavingSchool(true);
+    try {
+      const { error } = await supabase.from('schools').insert({ name: newSchoolName.trim() });
+      if (error) alert('Hata: ' + error.message);
+      else {
+        setNewSchoolName('');
+        setSchoolModal(false);
+        fetchData();
+      }
+    } catch (e: any) {
+      alert(e.message);
+    } finally {
+      setSavingSchool(false);
+    }
+  };
+
+  const handleDeleteSchool = async (id: string, name: string) => {
+    if (confirm(`"${name}" okulunu silmek istediğinize emin misiniz? (Bağlı sınıflar ve öğrenciler de silinecektir)`)) {
+      const { error } = await supabase.from('schools').delete().eq('id', id);
+      if (error) alert('Okul silinemedi: ' + error.message);
+      else fetchData();
+    }
+  };
+
+  const handleUpdateUserRole = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!userModal) return;
+    setSavingUser(true);
+    try {
+      const { error } = await supabase.from('profiles').update({ role: selectedRole }).eq('id', userModal.id);
+      if (error) alert('Hata: ' + error.message);
+      else {
+        setUserModal(null);
+        fetchData();
+      }
+    } catch (e: any) {
+      alert(e.message);
+    } finally {
+      setSavingUser(false);
+    }
+  };
+
+  const handleAssignSchool = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!assignSchoolModal || !selectedSchool) return;
+    setSavingUser(true);
+    const table = assignSchoolModal.role === 'school_admin' ? 'school_admins' : 'teacher_schools';
+    try {
+      const { error } = await supabase.from(table).insert({ user_id: assignSchoolModal.id, school_id: selectedSchool });
+      if (error) {
+        if (error.code === '23505') alert('Bu kullanıcı zaten bu okula atanmış.');
+        else alert('Hata: ' + error.message);
+      } else {
+        setAssignSchoolModal(null);
+        setSelectedSchool('');
+        fetchData();
+      }
+    } catch (e: any) {
+      alert(e.message);
+    } finally {
+      setSavingUser(false);
+    }
+  };
+
+  const handleRemoveSchool = async (user: Profile, schoolId: string, schoolName: string) => {
+    if (confirm(`"${user.full_name}" kullanıcısının "${schoolName}" okulu atamasını kaldırmak istiyor musunuz?`)) {
+      const table = user.role === 'school_admin' ? 'school_admins' : 'teacher_schools';
+      const { error } = await supabase.from(table).delete().eq('user_id', user.id).eq('school_id', schoolId);
+      if (error) alert('Atama silinemedi: ' + error.message);
+      else fetchData();
+    }
+  };
+
+  const handleAddClass = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newClassName.trim() || !classSchoolId) return;
+    setSavingClass(true);
+    try {
+      const { error } = await supabase.from('classes').insert({ name: newClassName.trim(), school_id: classSchoolId });
+      if (error) alert('Hata: ' + error.message);
+      else {
+        setNewClassName('');
+        setClassSchoolId('');
+        setClassModal(false);
+        fetchData();
+      }
+    } catch (e: any) {
+      alert(e.message);
+    } finally {
+      setSavingClass(false);
+    }
+  };
+
+  const handleDeleteClass = async (id: string, name: string) => {
+    if (confirm(`"${name}" sınıfını silmek istediğinize emin misiniz?`)) {
+      const { error } = await supabase.from('classes').delete().eq('id', id);
+      if (error) alert('Hata: ' + error.message);
+      else fetchData();
+    }
+  };
+
+  const handleAssignClass = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!assignClassModal || !selectedClass) return;
+    setSavingUser(true);
+    try {
+      const { error } = await supabase.from('teacher_classes').insert({ user_id: assignClassModal.id, class_id: selectedClass });
+      if (error) {
+        if (error.code === '23505') alert('Bu öğretmen zaten bu sınıfa atanmış.');
+        else alert('Hata: ' + error.message);
+      } else {
+        setAssignClassModal(null);
+        setSelectedClass('');
+        fetchData();
+      }
+    } catch (e: any) {
+      alert(e.message);
+    } finally {
+      setSavingUser(false);
+    }
+  };
+
+  const handleRemoveClass = async (user: Profile, classId: string, className: string) => {
+    if (confirm(`"${user.full_name}" öğretmeninin "${className}" sınıfı atamasını kaldırmak istiyor musunuz?`)) {
+      const { error } = await supabase.from('teacher_classes').delete().eq('user_id', user.id).eq('class_id', classId);
+      if (error) alert('Atama silinemedi: ' + error.message);
+      else fetchData();
+    }
+  };
+
+  const handleAddStudent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newStudentName.trim() || !studentClassId) return;
+    setSavingStudent(true);
+    try {
+      const { error } = await supabase.from('students').insert({ name: newStudentName.trim(), class_id: studentClassId });
+      if (error) alert('Hata: ' + error.message);
+      else {
+        setNewStudentName('');
+        setStudentClassId('');
+        setStudentModal(false);
+        fetchData();
+      }
+    } catch (e: any) {
+      alert(e.message);
+    } finally {
+      setSavingStudent(false);
+    }
+  };
+
+  const handleDeleteStudent = async (id: string, name: string) => {
+    if (confirm(`"${name}" öğrencisini silmek istediğinize emin misiniz? (Öğrencinin yoklama ve not geçmişi de tamamen silinecektir)`)) {
+      const { error } = await supabase.from('students').delete().eq('id', id);
+      if (error) alert('Öğrenci silinemedi: ' + error.message);
+      else fetchData();
+    }
+  };
+
+  // Rendering Loading Screen
+  if (loading) {
+    return (
+      <div style={{ display: 'flex', height: '100vh', justifyContent: 'center', alignItems: 'center', backgroundColor: '#f8fafc' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px' }}>
+          <div style={{ fontSize: '32px' }}>🕌</div>
+          <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#1e293b' }}>Yönetici Paneli Yükleniyor...</div>
+        </div>
+      </div>
+    );
+  }
+
+  // Rendering Login Screen if not authenticated
+  if (!session || !userProfile) {
+    return (
+      <div className="login-page">
+        <div className="login-card">
+          <div style={{ fontSize: '48px', textAlign: 'center', display: 'flex', justifyContent: 'center', marginBottom: '16px' }}>🕌</div>
+          <h1 className="login-title">İmam Ders</h1>
+          <p className="login-subtitle">PC Yönetim Paneli Giriş</p>
+          
+          <form onSubmit={handleLogin}>
+            <div className="form-group">
+              <label className="form-label">E-posta</label>
+              <input 
+                type="email" 
+                className="form-control" 
+                placeholder="ornek@okul.com" 
+                value={email}
+                onChange={e => setEmail(e.target.value)}
+                required
+              />
+            </div>
+            
+            <div className="form-group">
+              <label className="form-label">Şifre</label>
+              <input 
+                type="password" 
+                className="form-control" 
+                placeholder="Parolanız" 
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                required
+              />
+            </div>
+
+            {authError && (
+              <div style={{ color: 'var(--danger-color)', fontSize: '13px', fontWeight: '600', marginBottom: '16px', textAlign: 'center' }}>
+                {authError}
+              </div>
+            )}
+
+            <button type="submit" className="btn btn-primary" style={{ width: '100%', padding: '12px' }} disabled={authLoading}>
+              {authLoading ? 'Giriş Yapılıyor...' : 'Giriş Yap'}
+            </button>
+          </form>
+          
+          <p style={{ fontSize: '11px', color: '#64748b', textAlign: 'center', marginTop: '24px', lineHeight: '1.5' }}>
+            Bu panele sadece Süper Admin rolüne sahip kullanıcılar giriş yapabilir.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // Rendering Permission Denied Screen if role is not super_admin
+  if (userProfile.role !== 'super_admin') {
+    return (
+      <div className="login-page">
+        <div className="login-card" style={{ textAlign: 'center' }}>
+          <div style={{ fontSize: '48px', marginBottom: '16px' }}>🛑</div>
+          <h1 className="login-title" style={{ color: 'var(--danger-color)' }}>Yetkisiz Erişim</h1>
+          <p className="login-subtitle">Giriş yetkiniz bulunmamaktadır.</p>
+          <p style={{ fontSize: '14px', color: '#475569', marginBottom: '24px' }}>
+            Bu yönetim paneline yalnızca Süper Admin kullanıcıları erişebilir. Profiliniz şu anda <strong>{userProfile.role}</strong> olarak tanımlıdır.
+          </p>
+          <button className="btn btn-secondary" onClick={handleLogout} style={{ width: '100%' }}>
+            Çıkış Yap ve Geri Dön
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="admin-container">
+      {/* Sidebar Navigation */}
+      <aside className="sidebar">
+        <div className="sidebar-brand">
+          <span>🕌</span> İmam Ders
+        </div>
+        <nav className="sidebar-menu">
+          <a className={`sidebar-item ${activeTab === 'dashboard' ? 'active' : ''}`} onClick={() => setActiveTab('dashboard')}>
+            <span>📊</span> Dashboard
+          </a>
+          <a className={`sidebar-item ${activeTab === 'schools' ? 'active' : ''}`} onClick={() => setActiveTab('schools')}>
+            <span>🏫</span> Okullar
+          </a>
+          <a className={`sidebar-item ${activeTab === 'users' ? 'active' : ''}`} onClick={() => setActiveTab('users')}>
+            <span>👥</span> Kullanıcılar
+          </a>
+          <a className={`sidebar-item ${activeTab === 'classes' ? 'active' : ''}`} onClick={() => setActiveTab('classes')}>
+            <span>📂</span> Sınıflar
+          </a>
+          <a className={`sidebar-item ${activeTab === 'students' ? 'active' : ''}`} onClick={() => setActiveTab('students')}>
+            <span>🎓</span> Öğrenciler
+          </a>
+          <a className={`sidebar-item ${activeTab === 'notifications' ? 'active' : ''}`} onClick={() => setActiveTab('notifications')}>
+            <span>🔔</span> Bildirim Geçmişi
+          </a>
+        </nav>
+        <div className="sidebar-footer">
+          <a className="sidebar-item" onClick={handleLogout} style={{ color: 'var(--danger-color)', backgroundColor: 'transparent' }}>
+            <span>🚪</span> Çıkış Yap
+          </a>
+        </div>
+      </aside>
+
+      {/* Main Wrapper */}
+      <div className="main-wrapper">
+        <header className="topbar">
+          <h2 className="topbar-title">
+            {activeTab === 'dashboard' && 'Yönetim Paneli Özet'}
+            {activeTab === 'schools' && 'Okul Yönetimi'}
+            {activeTab === 'users' && 'Kullanıcı & Rol Yönetimi'}
+            {activeTab === 'classes' && 'Sınıf Yönetimi'}
+            {activeTab === 'students' && 'Öğrenci Yönetimi'}
+            {activeTab === 'notifications' && 'Gönderilen Bildirim Raporları'}
+          </h2>
+          <div className="user-profile">
+            <div className="user-info">
+              <div className="user-name">{userProfile.full_name || 'Süper Admin'}</div>
+              <div className="user-role">Süper Yönetici</div>
+            </div>
+            <div style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', fontSize: '16px', color: '#475569' }}>
+              SA
+            </div>
+          </div>
+        </header>
+
+        <main className="main-content">
+          {loadingData ? (
+            <div style={{ display: 'flex', height: '200px', justifyContent: 'center', alignItems: 'center' }}>
+              <div style={{ fontSize: '15px', color: 'var(--text-secondary)' }}>Veriler Yükleniyor...</div>
+            </div>
+          ) : (
+            <>
+              {/* TAB 1: DASHBOARD */}
+              {activeTab === 'dashboard' && (
+                <>
+                  <div className="card-grid">
+                    <div className="stat-card">
+                      <div>
+                        <div className="stat-label">Toplam Okul</div>
+                        <div className="stat-value">{stats.schools}</div>
+                      </div>
+                      <div className="stat-icon-wrapper" style={{ backgroundColor: '#eff6ff', color: '#3b82f6' }}>🏫</div>
+                    </div>
+                    <div className="stat-card">
+                      <div>
+                        <div className="stat-label">Toplam Sınıf</div>
+                        <div className="stat-value">{stats.classes}</div>
+                      </div>
+                      <div className="stat-icon-wrapper" style={{ backgroundColor: '#f0fdf4', color: '#10b981' }}>📂</div>
+                    </div>
+                    <div className="stat-card">
+                      <div>
+                        <div className="stat-label">Aktif Öğretmen</div>
+                        <div className="stat-value">{stats.teachers}</div>
+                      </div>
+                      <div className="stat-icon-wrapper" style={{ backgroundColor: '#fffbeb', color: '#f59e0b' }}>👥</div>
+                    </div>
+                    <div className="stat-card">
+                      <div>
+                        <div className="stat-label">Toplam Öğrenci</div>
+                        <div className="stat-value">{stats.students}</div>
+                      </div>
+                      <div className="stat-icon-wrapper" style={{ backgroundColor: '#fef2f2', color: '#ef4444' }}>🎓</div>
+                    </div>
+                  </div>
+
+                  <div className="table-card">
+                    <div className="table-header">
+                      <h3 className="table-title">Son Gönderilen 5 Veli Bildirimi</h3>
+                      <button className="btn btn-secondary btn-sm" onClick={() => setActiveTab('notifications')}>Tümünü Gör</button>
+                    </div>
+                    <div className="table-container">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Öğrenci</th>
+                            <th>Başlık</th>
+                            <th>Mesaj</th>
+                            <th>Tarih</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {notifications.map((n) => (
+                            <tr key={n.id}>
+                              <td style={{ fontWeight: 'bold' }}>{n.student_name || '-'}</td>
+                              <td>{n.title}</td>
+                              <td style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>{n.message}</td>
+                              <td style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                                {new Date(n.created_at).toLocaleString('tr-TR')}
+                              </td>
+                            </tr>
+                          ))}
+                          {notifications.length === 0 && (
+                            <tr>
+                              <td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Henüz gönderilmiş bir bildirim bulunmuyor.</td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* TAB 2: SCHOOLS */}
+              {activeTab === 'schools' && (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '20px' }}>
+                    <button className="btn btn-primary" onClick={() => setSchoolModal(true)}>+ Okul Ekle</button>
+                  </div>
+
+                  <div className="table-card">
+                    <div className="table-container">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Okul Adı</th>
+                            <th>Toplam Sınıf</th>
+                            <th>Aktif Öğretmen</th>
+                            <th style={{ textAlign: 'right' }}>İşlemler</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {schools.map((s) => (
+                            <tr key={s.id}>
+                              <td style={{ fontWeight: 'bold' }}>{s.name}</td>
+                              <td><span className="badge badge-info">{s.class_count} Sınıf</span></td>
+                              <td><span className="badge badge-success">{s.teacher_count} Öğretmen</span></td>
+                              <td style={{ textAlign: 'right' }}>
+                                <button className="btn btn-danger btn-sm" onClick={() => handleDeleteSchool(s.id, s.name)}>Sil</button>
+                              </td>
+                            </tr>
+                          ))}
+                          {schools.length === 0 && (
+                            <tr>
+                              <td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Kayıtlı okul bulunamadı.</td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* TAB 3: USERS */}
+              {activeTab === 'users' && (
+                <div className="table-card">
+                  <div className="table-container">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Kullanıcı Adı</th>
+                          <th>Rol</th>
+                          <th>Yetkili Olduğu Okullar</th>
+                          <th style={{ textAlign: 'right' }}>İşlemler</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {users.map((u) => {
+                          const r = ROLES.find(item => item.value === u.role) || ROLES[0];
+                          return (
+                            <tr key={u.id}>
+                              <td style={{ fontWeight: 'bold' }}>{u.full_name || 'İsimsiz Kullanıcı'}</td>
+                              <td>
+                                <span className={`badge ${r.color}`}>{r.label}</span>
+                              </td>
+                              <td>
+                                {u.assigned_schools && u.assigned_schools.length > 0 ? (
+                                  u.assigned_schools.map(s => (
+                                    <span className="tag" key={s.id}>
+                                      {s.name}
+                                      <span className="tag-remove" onClick={() => handleRemoveSchool(u, s.id, s.name)}>✕</span>
+                                    </span>
+                                  ))
+                                ) : (
+                                  <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Okul atanmamış</span>
+                                )}
+                              </td>
+                              <td style={{ textAlign: 'right' }}>
+                                <div style={{ display: 'inline-flex', gap: '8px' }}>
+                                  <button className="btn btn-secondary btn-sm" onClick={() => {
+                                    setSelectedRole(u.role);
+                                    setUserModal(u);
+                                  }}>Rol Değiştir</button>
+                                  {(u.role === 'teacher' || u.role === 'school_admin') && (
+                                    <button className="btn btn-primary btn-sm" onClick={() => {
+                                      setSelectedSchool(schools[0]?.id || '');
+                                      setAssignSchoolModal(u);
+                                    }}>Okul Ata</button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 4: CLASSES */}
+              {activeTab === 'classes' && (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '20px' }}>
+                    <button className="btn btn-primary" onClick={() => {
+                      setClassSchoolId(schools[0]?.id || '');
+                      setClassModal(true);
+                    }}>+ Sınıf Ekle</button>
+                  </div>
+
+                  <div className="table-card">
+                    <div className="table-container">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Sınıf</th>
+                            <th>Bağlı Okul</th>
+                            <th>Öğrenci Sayısı</th>
+                            <th>Atanmış Öğretmenler</th>
+                            <th style={{ textAlign: 'right' }}>İşlemler</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {classes.map((c) => (
+                            <tr key={c.id}>
+                              <td style={{ fontWeight: 'bold' }}>{c.name}</td>
+                              <td>{c.school_name || '-'}</td>
+                              <td><span className="badge badge-info">{c.student_count} Öğrenci</span></td>
+                              <td>
+                                {c.assigned_teachers && c.assigned_teachers.length > 0 ? (
+                                  c.assigned_teachers.map(t => (
+                                    <span className="tag" key={t.id}>
+                                      {t.name}
+                                      <span className="tag-remove" onClick={() => handleRemoveClass({ id: t.id, full_name: t.name, role: 'teacher' }, c.id, c.name)}>✕</span>
+                                    </span>
+                                  ))
+                                ) : (
+                                  <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Öğretmen atanmamış</span>
+                                )}
+                              </td>
+                              <td style={{ textAlign: 'right' }}>
+                                <div style={{ display: 'inline-flex', gap: '8px' }}>
+                                  <button className="btn btn-primary btn-sm" onClick={() => {
+                                    // Sınıf atayabileceğimiz öğretmenleri filtrele (profiles where role = teacher)
+                                    const teachersList = users.filter(u => u.role === 'teacher');
+                                    if (teachersList.length === 0) {
+                                      alert('Atanabilecek öğretmen rolünde kullanıcı bulunmuyor.');
+                                      return;
+                                    }
+                                    setSelectedClass(c.id);
+                                    setAssignClassModal({ id: teachersList[0].id, full_name: teachersList[0].full_name, role: 'teacher' });
+                                  }}>Öğretmen Ata</button>
+                                  <button className="btn btn-danger btn-sm" onClick={() => handleDeleteClass(c.id, c.name)}>Sil</button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                          {classes.length === 0 && (
+                            <tr>
+                              <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Kayıtlı sınıf bulunamadı. Önce bir okul ekleyin.</td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* TAB 5: STUDENTS */}
+              {activeTab === 'students' && (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '20px' }}>
+                    <button className="btn btn-primary" onClick={() => {
+                      if (classes.length === 0) {
+                        alert('Öğrenci eklemek için önce en az bir sınıf oluşturmalısınız.');
+                        return;
+                      }
+                      setStudentClassId(classes[0].id);
+                      setStudentModal(true);
+                    }}>+ Yeni Öğrenci Ekle</button>
+                  </div>
+
+                  <div className="table-card">
+                    <div className="table-container">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Öğrenci Adı</th>
+                            <th>Öğrenci Kodu (Veli Eşleştirme)</th>
+                            <th>Sınıfı</th>
+                            <th>Okulu</th>
+                            <th style={{ textAlign: 'right' }}>İşlemler</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {students.map((s) => (
+                            <tr key={s.id}>
+                              <td style={{ fontWeight: 'bold' }}>{s.name}</td>
+                              <td>
+                                <code style={{ backgroundColor: '#f1f5f9', padding: '4px 8px', borderRadius: '4px', fontWeight: 'bold', fontSize: '13px', color: '#0f172a' }}>
+                                  {s.code}
+                                </code>
+                              </td>
+                              <td>{s.class_name || '-'}</td>
+                              <td>{s.school_name || '-'}</td>
+                              <td style={{ textAlign: 'right' }}>
+                                <button className="btn btn-danger btn-sm" onClick={() => handleDeleteStudent(s.id, s.name)}>Sil</button>
+                              </td>
+                            </tr>
+                          ))}
+                          {students.length === 0 && (
+                            <tr>
+                              <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Kayıtlı öğrenci bulunamadı.</td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* TAB 6: NOTIFICATIONS */}
+              {activeTab === 'notifications' && (
+                <div className="table-card">
+                  <div className="table-container">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Öğrenci</th>
+                          <th>Başlık</th>
+                          <th>Mesaj Raporu</th>
+                          <th>Gönderilme Tarihi</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {notifications.map((n) => (
+                          <tr key={n.id}>
+                            <td style={{ fontWeight: 'bold' }}>{n.student_name || '-'}</td>
+                            <td>{n.title}</td>
+                            <td style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>{n.message}</td>
+                            <td style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
+                              {new Date(n.created_at).toLocaleString('tr-TR')}
+                            </td>
+                          </tr>
+                        ))}
+                        {notifications.length === 0 && (
+                          <tr>
+                            <td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Gönderilmiş bildirim bulunmamaktadır.</td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </main>
+      </div>
+
+      {/* MODAL 1: ADD SCHOOL */}
+      {schoolModal && (
+        <div className="modal-overlay">
+          <div className="modal-content">
+            <header className="modal-header">
+              <h3 className="modal-title">Yeni Okul Ekle</h3>
+              <button className="btn btn-secondary btn-sm" onClick={() => setSchoolModal(false)} style={{ minWidth: 'auto', padding: '4px 8px' }}>✕</button>
+            </header>
+            <form onSubmit={handleAddSchool}>
+              <div className="modal-body">
+                <div className="form-group">
+                  <label className="form-label">Okul Adı</label>
+                  <input 
+                    type="text" 
+                    className="form-control" 
+                    placeholder="Örn: Fatih Anadolu İmam Hatip Lisesi" 
+                    value={newSchoolName}
+                    onChange={e => setNewSchoolName(e.target.value)}
+                    required
+                    autoFocus
+                  />
+                </div>
+              </div>
+              <footer className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={() => setSchoolModal(false)}>İptal</button>
+                <button type="submit" className="btn btn-primary" disabled={savingSchool}>
+                  {savingSchool ? 'Ekleniyor...' : 'Ekle'}
+                </button>
+              </footer>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 2: CHANGE ROLE */}
+      {userModal && (
+        <div className="modal-overlay">
+          <div className="modal-content">
+            <header className="modal-header">
+              <h3 className="modal-title">Kullanıcı Rolü Değiştir</h3>
+              <button className="btn btn-secondary btn-sm" onClick={() => setUserModal(null)} style={{ minWidth: 'auto', padding: '4px 8px' }}>✕</button>
+            </header>
+            <form onSubmit={handleUpdateUserRole}>
+              <div className="modal-body">
+                <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '16px' }}>
+                  <strong>{userModal.full_name || 'İsimsiz'}</strong> isimli kullanıcının yetki grubunu güncelleyin:
+                </p>
+                <div className="form-group">
+                  <label className="form-label">Yeni Rol</label>
+                  <select 
+                    className="form-control" 
+                    value={selectedRole}
+                    onChange={e => setSelectedRole(e.target.value as UserRole)}
+                  >
+                    {ROLES.map(r => (
+                      <option key={r.value} value={r.value}>{r.label}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <footer className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={() => setUserModal(null)}>İptal</button>
+                <button type="submit" className="btn btn-primary" disabled={savingUser}>
+                  {savingUser ? 'Kaydediliyor...' : 'Kaydet'}
+                </button>
+              </footer>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 3: ASSIGN SCHOOL */}
+      {assignSchoolModal && (
+        <div className="modal-overlay">
+          <div className="modal-content">
+            <header className="modal-header">
+              <h3 className="modal-title">Okula Ata</h3>
+              <button className="btn btn-secondary btn-sm" onClick={() => setAssignSchoolModal(null)} style={{ minWidth: 'auto', padding: '4px 8px' }}>✕</button>
+            </header>
+            <form onSubmit={handleAssignSchool}>
+              <div className="modal-body">
+                <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '16px' }}>
+                  <strong>{assignSchoolModal.full_name}</strong> adlı kullanıcıya yetkili okul ekleyin:
+                </p>
+                <div className="form-group">
+                  <label className="form-label">Okul Seçin</label>
+                  <select 
+                    className="form-control" 
+                    value={selectedSchool}
+                    onChange={e => setSelectedSchool(e.target.value)}
+                    required
+                  >
+                    <option value="">Seçiniz...</option>
+                    {schools.map(s => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <footer className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={() => setAssignSchoolModal(null)}>İptal</button>
+                <button type="submit" className="btn btn-primary" disabled={savingUser || !selectedSchool}>
+                  {savingUser ? 'Atanıyor...' : 'Ata'}
+                </button>
+              </footer>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 4: ADD CLASS */}
+      {classModal && (
+        <div className="modal-overlay">
+          <div className="modal-content">
+            <header className="modal-header">
+              <h3 className="modal-title">Yeni Sınıf Ekle</h3>
+              <button className="btn btn-secondary btn-sm" onClick={() => setClassModal(false)} style={{ minWidth: 'auto', padding: '4px 8px' }}>✕</button>
+            </header>
+            <form onSubmit={handleAddClass}>
+              <div className="modal-body">
+                <div className="form-group">
+                  <label className="form-label">Sınıf Adı</label>
+                  <input 
+                    type="text" 
+                    className="form-control" 
+                    placeholder="Örn: 5-A, Hafızlık 2 vb." 
+                    value={newClassName}
+                    onChange={e => setNewClassName(e.target.value)}
+                    required
+                    autoFocus
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Bağlı Olduğu Okul</label>
+                  <select 
+                    className="form-control" 
+                    value={classSchoolId}
+                    onChange={e => setClassSchoolId(e.target.value)}
+                    required
+                  >
+                    {schools.map(s => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <footer className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={() => setClassModal(false)}>İptal</button>
+                <button type="submit" className="btn btn-primary" disabled={savingClass || !classSchoolId}>
+                  {savingClass ? 'Ekleniyor...' : 'Ekle'}
+                </button>
+              </footer>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 5: ASSIGN CLASS TO TEACHER */}
+      {assignClassModal && (
+        <div className="modal-overlay">
+          <div className="modal-content">
+            <header className="modal-header">
+              <h3 className="modal-title">Sınıf Seç</h3>
+              <button className="btn btn-secondary btn-sm" onClick={() => setAssignClassModal(null)} style={{ minWidth: 'auto', padding: '4px 8px' }}>✕</button>
+            </header>
+            <form onSubmit={handleAssignClass}>
+              <div className="modal-body">
+                <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '16px' }}>
+                  Öğretmen <strong>{assignClassModal.full_name}</strong> için yetkili sınıf atayın:
+                </p>
+                <div className="form-group">
+                  <label className="form-label">Öğretmen Seçin</label>
+                  <select 
+                    className="form-control" 
+                    value={assignClassModal.id}
+                    onChange={e => {
+                      const u = users.find(x => x.id === e.target.value);
+                      if (u) setAssignClassModal(u);
+                    }}
+                    required
+                  >
+                    {users.filter(u => u.role === 'teacher').map(t => (
+                      <option key={t.id} value={t.id}>{t.full_name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Sınıf Seçin</label>
+                  <select 
+                    className="form-control" 
+                    value={selectedClass}
+                    onChange={e => setSelectedClass(e.target.value)}
+                    required
+                  >
+                    <option value="">Seçiniz...</option>
+                    {classes.map(c => (
+                      <option key={c.id} value={c.id}>{c.name} ({c.school_name})</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <footer className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={() => setAssignClassModal(null)}>İptal</button>
+                <button type="submit" className="btn btn-primary" disabled={savingUser || !selectedClass}>
+                  {savingUser ? 'Atanıyor...' : 'Ata'}
+                </button>
+              </footer>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 6: ADD STUDENT */}
+      {studentModal && (
+        <div className="modal-overlay">
+          <div className="modal-content">
+            <header className="modal-header">
+              <h3 className="modal-title">Yeni Öğrenci Ekle</h3>
+              <button className="btn btn-secondary btn-sm" onClick={() => setStudentModal(false)} style={{ minWidth: 'auto', padding: '4px 8px' }}>✕</button>
+            </header>
+            <form onSubmit={handleAddStudent}>
+              <div className="modal-body">
+                <div className="form-group">
+                  <label className="form-label">Öğrenci Adı Soyadı</label>
+                  <input 
+                    type="text" 
+                    className="form-control" 
+                    placeholder="Örn: Ahmet Yılmaz" 
+                    value={newStudentName}
+                    onChange={e => setNewStudentName(e.target.value)}
+                    required
+                    autoFocus
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Sınıfı</label>
+                  <select 
+                    className="form-control" 
+                    value={studentClassId}
+                    onChange={e => setStudentClassId(e.target.value)}
+                    required
+                  >
+                    {classes.map(c => (
+                      <option key={c.id} value={c.id}>{c.name} ({c.school_name})</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <footer className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={() => setStudentModal(false)}>İptal</button>
+                <button type="submit" className="btn btn-primary" disabled={savingStudent || !studentClassId}>
+                  {savingStudent ? 'Ekleniyor...' : 'Ekle'}
+                </button>
+              </footer>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
