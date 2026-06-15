@@ -72,6 +72,25 @@ export default function App() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [loadingData, setLoadingData] = useState(false);
 
+  // Drill-down states
+  const [selectedSchoolId, setSelectedSchoolId] = useState<string | null>(null);
+  const [selectedClassId, setSelectedClassId] = useState<string | null>(null);
+
+  // Search & Filter States
+  const [searchTerm, setSearchTerm] = useState('');
+  const [schoolFilter, setSchoolFilter] = useState('');
+  const [classFilter, setClassFilter] = useState('');
+  
+  const [userSearchTerm, setUserSearchTerm] = useState('');
+  const [roleFilter, setRoleFilter] = useState('');
+  const [userSchoolFilter, setUserSchoolFilter] = useState('');
+
+  // Credential Modal State
+  const [credentialModal, setCredentialModal] = useState<Profile | null>(null);
+  const [newEmailInput, setNewEmailInput] = useState('');
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [savingCredentials, setSavingCredentials] = useState(false);
+
   // Stats
   const [stats, setStats] = useState({
     schools: 0,
@@ -207,10 +226,66 @@ export default function App() {
           );
           setSchools(enriched);
         }
+
+        // Also fetch classes to support class list/drill-down inside schools
+        const { data: classesData } = await supabase.from('classes').select('id, name, school_id, schools(name)').order('name');
+        if (classesData) {
+          const enrichedClasses = await Promise.all(
+            classesData.map(async (c: any) => {
+              const { count: stdCount } = await supabase.from('students').select('*', { count: 'exact', head: true }).eq('class_id', c.id);
+              const { data: tcData } = await supabase.from('teacher_classes').select('user_id').eq('class_id', c.id);
+              let assigned_teachers: { id: string; name: string }[] = [];
+              if (tcData && tcData.length > 0) {
+                const { data: prData } = await supabase.from('profiles').select('id, full_name').in('id', tcData.map((t: any) => t.user_id));
+                assigned_teachers = prData?.map((p: any) => ({ id: p.id, name: p.full_name || '' })) ?? [];
+              }
+              return {
+                id: c.id,
+                name: c.name,
+                school_id: c.school_id,
+                school_name: c.schools?.name,
+                student_count: stdCount ?? 0,
+                assigned_teachers
+              };
+            })
+          );
+          setClasses(enrichedClasses);
+        }
+
+        // Fetch profiles to support assigning teachers
+        const { data: profiles } = await supabase.from('profiles').select('id, full_name, role, email').order('full_name');
+        if (profiles) {
+          const enrichedUsers = await Promise.all(
+            profiles.map(async (p) => {
+              const table = p.role === 'school_admin' ? 'school_admins' : 'teacher_schools';
+              const { data: tsData } = await supabase.from(table).select('school_id').eq('user_id', p.id);
+              let assigned_schools: { id: string; name: string }[] = [];
+              if (tsData && tsData.length > 0) {
+                const { data: scData } = await supabase.from('schools').select('id, name').in('id', tsData.map((t: any) => t.school_id));
+                assigned_schools = scData ?? [];
+              }
+              return { ...p, assigned_schools };
+            })
+          );
+          setUsers(enrichedUsers);
+        }
+
+        // Fetch students to support student list/drill-down inside class detail
+        const { data: stdData } = await supabase.from('students').select('id, name, code, class_id, classes(name, schools(name))').order('name');
+        if (stdData) {
+          setStudents(stdData.map((s: any) => ({
+            id: s.id,
+            name: s.name,
+            code: s.code,
+            class_id: s.class_id,
+            class_name: s.classes?.name,
+            school_name: s.classes?.schools?.name
+          })));
+        }
       }
 
       if (activeTab === 'users') {
-        const { data: profiles } = await supabase.from('profiles').select('id, full_name, role').order('full_name');
+        const { data: profiles } = await supabase.from('profiles').select('id, full_name, role, email').order('full_name');
         if (profiles) {
           const enriched = await Promise.all(
             profiles.map(async (p) => {
@@ -273,16 +348,19 @@ export default function App() {
             school_name: s.classes?.schools?.name
           })));
         }
-        // Load classes for add student modal
-        const { data: clList } = await supabase.from('classes').select('id, name, schools(name)').order('name');
+        // Load classes for add student modal and filters
+        const { data: clList } = await supabase.from('classes').select('id, name, school_id, schools(name)').order('name');
         if (clList) {
           setClasses(clList.map((c: any) => ({
             id: c.id,
             name: c.name,
-            school_id: '',
+            school_id: c.school_id,
             school_name: c.schools?.name
           })));
         }
+        // Load schools for filters
+        const { data: scList } = await supabase.from('schools').select('id, name').order('name');
+        if (scList) setSchools(scList);
       }
 
       if (activeTab === 'notifications') {
@@ -403,6 +481,62 @@ export default function App() {
     }
   };
 
+  const handleDeleteUser = async (id: string, name: string) => {
+    if (confirm(`"${name || 'İsimsiz'}" kullanıcısını tamamen silmek istediğinize emin misiniz?\nBu işlem geri alınamaz ve kullanıcının tüm verileri silinir.`)) {
+      setLoadingData(true);
+      try {
+        const { error } = await supabase.rpc('delete_user_by_admin', { target_user_id: id });
+        if (error) {
+          alert('Hata: ' + error.message);
+        } else {
+          fetchData();
+        }
+      } catch (err: any) {
+        alert('Hata: ' + err.message);
+      } finally {
+        setLoadingData(false);
+      }
+    }
+  };
+
+  const handleUpdateCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!credentialModal) return;
+    setSavingCredentials(true);
+    try {
+      const { error } = await supabase.rpc('update_user_by_admin', {
+        target_user_id: credentialModal.id,
+        new_email: newEmailInput.trim() || null,
+        new_password: newPasswordInput.trim() || null
+      });
+
+      if (error) {
+        alert('Hata: ' + error.message);
+      } else {
+        alert('Kullanıcı bilgileri başarıyla güncellendi.');
+        setCredentialModal(null);
+        setNewEmailInput('');
+        setNewPasswordInput('');
+        fetchData();
+      }
+    } catch (err: any) {
+      alert('Hata: ' + err.message);
+    } finally {
+      setSavingCredentials(false);
+    }
+  };
+
+  const handleCopyStudentCode = (studentName: string, studentCode: string) => {
+    const textToCopy = `${studentName} - ${studentCode}`;
+    navigator.clipboard.writeText(textToCopy)
+      .then(() => {
+        alert(`Panoya Kopyalandı: "${textToCopy}"`);
+      })
+      .catch(err => {
+        console.error('Kopyalama hatası:', err);
+      });
+  };
+
   const handleAddClass = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newClassName.trim() || !classSchoolId) return;
@@ -487,6 +621,24 @@ export default function App() {
       else fetchData();
     }
   };
+
+  // Filter students based on search term, school filter, and class filter
+  const filteredStudents = students.filter(s => {
+    const matchesSearch = s.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
+                          s.code.toLowerCase().includes(searchTerm.toLowerCase());
+    const matchesSchool = !schoolFilter || s.school_name === schoolFilter;
+    const matchesClass = !classFilter || s.class_id === classFilter;
+    return matchesSearch && matchesSchool && matchesClass;
+  });
+
+  // Filter users based on search term, role filter, and school filter
+  const filteredUsers = users.filter(u => {
+    const matchesSearch = (u.full_name || '').toLowerCase().includes(userSearchTerm.toLowerCase()) ||
+                          (u.email || '').toLowerCase().includes(userSearchTerm.toLowerCase());
+    const matchesRole = !roleFilter || u.role === roleFilter;
+    const matchesSchool = !userSchoolFilter || (u.assigned_schools && u.assigned_schools.some(s => s.id === userSchoolFilter));
+    return matchesSearch && matchesRole && matchesSchool;
+  });
 
   // Rendering Loading Screen
   if (loading) {
@@ -583,16 +735,25 @@ export default function App() {
           <a className={`sidebar-item ${activeTab === 'dashboard' ? 'active' : ''}`} onClick={() => setActiveTab('dashboard')}>
             <span>📊</span> Dashboard
           </a>
-          <a className={`sidebar-item ${activeTab === 'schools' ? 'active' : ''}`} onClick={() => setActiveTab('schools')}>
+          <a className={`sidebar-item ${activeTab === 'schools' ? 'active' : ''}`} onClick={() => {
+            setActiveTab('schools');
+            setSelectedSchoolId(null);
+            setSelectedClassId(null);
+          }}>
             <span>🏫</span> Okullar
           </a>
-          <a className={`sidebar-item ${activeTab === 'users' ? 'active' : ''}`} onClick={() => setActiveTab('users')}>
+          <a className={`sidebar-item ${activeTab === 'users' ? 'active' : ''}`} onClick={() => {
+            setActiveTab('users');
+            setSelectedSchoolId(null);
+            setSelectedClassId(null);
+          }}>
             <span>👥</span> Kullanıcılar
           </a>
-          <a className={`sidebar-item ${activeTab === 'classes' ? 'active' : ''}`} onClick={() => setActiveTab('classes')}>
-            <span>📂</span> Sınıflar
-          </a>
-          <a className={`sidebar-item ${activeTab === 'students' ? 'active' : ''}`} onClick={() => setActiveTab('students')}>
+          <a className={`sidebar-item ${activeTab === 'students' ? 'active' : ''}`} onClick={() => {
+            setActiveTab('students');
+            setSelectedSchoolId(null);
+            setSelectedClassId(null);
+          }}>
             <span>🎓</span> Öğrenciler
           </a>
           <a className={`sidebar-item ${activeTab === 'notifications' ? 'active' : ''}`} onClick={() => setActiveTab('notifications')}>
@@ -710,109 +871,235 @@ export default function App() {
               {/* TAB 2: SCHOOLS */}
               {activeTab === 'schools' && (
                 <>
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '20px' }}>
-                    <button className="btn btn-primary" onClick={() => setSchoolModal(true)}>+ Okul Ekle</button>
-                  </div>
+                  {/* 1. LEVEL: SCHOOLS LIST */}
+                  {!selectedSchoolId && (
+                    <>
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '20px' }}>
+                        <button className="btn btn-primary" onClick={() => setSchoolModal(true)}>+ Okul Ekle</button>
+                      </div>
 
-                  <div className="table-card">
-                    <div className="table-container">
-                      <table>
-                        <thead>
-                          <tr>
-                            <th>Okul Adı</th>
-                            <th>Toplam Sınıf</th>
-                            <th>Aktif Öğretmen</th>
-                            <th style={{ textAlign: 'right' }}>İşlemler</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {schools.map((s) => (
-                            <tr key={s.id}>
-                              <td style={{ fontWeight: 'bold' }}>{s.name}</td>
-                              <td><span className="badge badge-info">{s.class_count} Sınıf</span></td>
-                              <td><span className="badge badge-success">{s.teacher_count} Öğretmen</span></td>
-                              <td style={{ textAlign: 'right' }}>
-                                <button className="btn btn-danger btn-sm" onClick={() => handleDeleteSchool(s.id, s.name)}>Sil</button>
-                              </td>
-                            </tr>
-                          ))}
-                          {schools.length === 0 && (
-                            <tr>
-                              <td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Kayıtlı okul bulunamadı.</td>
-                            </tr>
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
+                      <div className="table-card">
+                        <div className="table-container">
+                          <table>
+                            <thead>
+                              <tr>
+                                <th>Okul Adı</th>
+                                <th>Toplam Sınıf</th>
+                                <th>Aktif Öğretmen</th>
+                                <th style={{ textAlign: 'right' }}>İşlemler</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {schools.map((s) => (
+                                <tr key={s.id}>
+                                  <td style={{ fontWeight: 'bold', cursor: 'pointer', color: 'var(--primary-color)' }} onClick={() => setSelectedSchoolId(s.id)}>
+                                    🏫 {s.name}
+                                  </td>
+                                  <td><span className="badge badge-info">{s.class_count} Sınıf</span></td>
+                                  <td><span className="badge badge-success">{s.teacher_count} Öğretmen</span></td>
+                                  <td style={{ textAlign: 'right' }}>
+                                    <button className="btn btn-danger btn-sm" onClick={() => handleDeleteSchool(s.id, s.name)}>Sil</button>
+                                  </td>
+                                </tr>
+                              ))}
+                              {schools.length === 0 && (
+                                <tr>
+                                  <td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Kayıtlı okul bulunamadı.</td>
+                                </tr>
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {/* 2. LEVEL: CLASSES LIST (drill down inside school) */}
+                  {selectedSchoolId && !selectedClassId && (() => {
+                    const currentSchool = schools.find(s => s.id === selectedSchoolId);
+                    const schoolClasses = classes.filter(c => c.school_id === selectedSchoolId);
+                    return (
+                      <>
+                        <div className="breadcrumb">
+                          <span className="breadcrumb-link" onClick={() => setSelectedSchoolId(null)}>Okullar</span>
+                          <span className="breadcrumb-separator">/</span>
+                          <span>{currentSchool?.name || 'Okul Detayı'}</span>
+                        </div>
+
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+                          <button className="btn btn-secondary" onClick={() => setSelectedSchoolId(null)}>← Okul Listesine Dön</button>
+                          <button className="btn btn-primary" onClick={() => {
+                            setClassSchoolId(selectedSchoolId);
+                            setClassModal(true);
+                          }}>+ Sınıf Ekle</button>
+                        </div>
+
+                        <div className="table-card">
+                          <div className="table-container">
+                            <table>
+                              <thead>
+                                <tr>
+                                  <th>Sınıf Adı</th>
+                                  <th>Öğrenci Sayısı</th>
+                                  <th>Atanmış Öğretmenler</th>
+                                  <th style={{ textAlign: 'right' }}>İşlemler</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {schoolClasses.map((c) => (
+                                  <tr key={c.id}>
+                                    <td style={{ fontWeight: 'bold', cursor: 'pointer', color: 'var(--primary-color)' }} onClick={() => setSelectedClassId(c.id)}>
+                                      📂 {c.name}
+                                    </td>
+                                    <td><span className="badge badge-info">{c.student_count} Öğrenci</span></td>
+                                    <td>
+                                      {c.assigned_teachers && c.assigned_teachers.length > 0 ? (
+                                        c.assigned_teachers.map(t => (
+                                          <span className="tag" key={t.id}>
+                                            {t.name}
+                                            <span className="tag-remove" onClick={() => handleRemoveClass({ id: t.id, full_name: t.name, role: 'teacher' }, c.id, c.name)}>✕</span>
+                                          </span>
+                                        ))
+                                      ) : (
+                                        <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Öğretmen atanmamış</span>
+                                      )}
+                                    </td>
+                                    <td style={{ textAlign: 'right' }}>
+                                      <div style={{ display: 'inline-flex', gap: '8px' }}>
+                                        <button className="btn btn-primary btn-sm" onClick={() => {
+                                          const teachersList = users.filter(u => u.role === 'teacher');
+                                          if (teachersList.length === 0) {
+                                            alert('Atanabilecek öğretmen rolünde kullanıcı bulunmuyor.');
+                                            return;
+                                          }
+                                          setSelectedClass(c.id);
+                                          setAssignClassModal({ id: teachersList[0].id, full_name: teachersList[0].full_name, role: 'teacher' });
+                                        }}>Öğretmen Ata</button>
+                                        <button className="btn btn-danger btn-sm" onClick={() => handleDeleteClass(c.id, c.name)}>Sil</button>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                ))}
+                                {schoolClasses.length === 0 && (
+                                  <tr>
+                                    <td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Bu okula bağlı sınıf bulunmamaktadır.</td>
+                                  </tr>
+                                )}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      </>
+                    );
+                  })()}
+
+                  {/* 3. LEVEL: STUDENTS LIST (drill down inside class) */}
+                  {selectedSchoolId && selectedClassId && (() => {
+                    const currentSchool = schools.find(s => s.id === selectedSchoolId);
+                    const currentClass = classes.find(c => c.id === selectedClassId);
+                    const classStudents = students.filter(s => s.class_id === selectedClassId);
+                    return (
+                      <>
+                        <div className="breadcrumb">
+                          <span className="breadcrumb-link" onClick={() => { setSelectedClassId(null); setSelectedSchoolId(null); }}>Okullar</span>
+                          <span className="breadcrumb-separator">/</span>
+                          <span className="breadcrumb-link" onClick={() => setSelectedClassId(null)}>{currentSchool?.name || 'Okul'}</span>
+                          <span className="breadcrumb-separator">/</span>
+                          <span>{currentClass?.name || 'Sınıf'}</span>
+                        </div>
+
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+                          <button className="btn btn-secondary" onClick={() => setSelectedClassId(null)}>← Sınıf Listesine Dön</button>
+                          <button className="btn btn-primary" onClick={() => {
+                            setStudentClassId(selectedClassId);
+                            setStudentModal(true);
+                          }}>+ Sınıf Öğrencisi Ekle</button>
+                        </div>
+
+                        <div className="table-card">
+                          <div className="table-container">
+                            <table>
+                              <thead>
+                                <tr>
+                                  <th>Öğrenci Adı Soyadı</th>
+                                  <th>Öğrenci Kodu (Veli Eşleştirme)</th>
+                                  <th style={{ textAlign: 'right' }}>İşlemler</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {classStudents.map((s) => (
+                                  <tr key={s.id}>
+                                    <td style={{ fontWeight: 'bold' }}>🎓 {s.name}</td>
+                                    <td>
+                                      <code 
+                                        onClick={() => handleCopyStudentCode(s.name, s.code)}
+                                        style={{ backgroundColor: '#f1f5f9', padding: '4px 8px', borderRadius: '4px', fontWeight: 'bold', fontSize: '13px', color: '#3b82f6', cursor: 'pointer', border: '1px dashed #3b82f6', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                                        title="Kopyalamak için tıklayın (İsim - Kod)"
+                                      >
+                                        {s.code} 📋
+                                      </code>
+                                    </td>
+                                    <td style={{ textAlign: 'right' }}>
+                                      <button className="btn btn-danger btn-sm" onClick={() => handleDeleteStudent(s.id, s.name)}>Sil</button>
+                                    </td>
+                                  </tr>
+                                ))}
+                                {classStudents.length === 0 && (
+                                  <tr>
+                                    <td colSpan={3} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Bu sınıfa kayıtlı öğrenci bulunmamaktadır.</td>
+                                  </tr>
+                                )}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </>
               )}
 
               {/* TAB 3: USERS */}
               {activeTab === 'users' && (
-                <div className="table-card">
-                  <div className="table-container">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Kullanıcı Adı</th>
-                          <th>Rol</th>
-                          <th>Yetkili Olduğu Okullar</th>
-                          <th style={{ textAlign: 'right' }}>İşlemler</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {users.map((u) => {
-                          const r = ROLES.find(item => item.value === u.role) || ROLES[0];
-                          return (
-                            <tr key={u.id}>
-                              <td style={{ fontWeight: 'bold' }}>{u.full_name || 'İsimsiz Kullanıcı'}</td>
-                              <td>
-                                <span className={`badge ${r.color}`}>{r.label}</span>
-                              </td>
-                              <td>
-                                {u.assigned_schools && u.assigned_schools.length > 0 ? (
-                                  u.assigned_schools.map(s => (
-                                    <span className="tag" key={s.id}>
-                                      {s.name}
-                                      <span className="tag-remove" onClick={() => handleRemoveSchool(u, s.id, s.name)}>✕</span>
-                                    </span>
-                                  ))
-                                ) : (
-                                  <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Okul atanmamış</span>
-                                )}
-                              </td>
-                              <td style={{ textAlign: 'right' }}>
-                                <div style={{ display: 'inline-flex', gap: '8px' }}>
-                                  <button className="btn btn-secondary btn-sm" onClick={() => {
-                                    setSelectedRole(u.role);
-                                    setUserModal(u);
-                                  }}>Rol Değiştir</button>
-                                  {(u.role === 'teacher' || u.role === 'school_admin') && (
-                                    <button className="btn btn-primary btn-sm" onClick={() => {
-                                      setSelectedSchool(schools[0]?.id || '');
-                                      setAssignSchoolModal(u);
-                                    }}>Okul Ata</button>
-                                  )}
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {/* TAB 4: CLASSES */}
-              {activeTab === 'classes' && (
                 <>
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '20px' }}>
-                    <button className="btn btn-primary" onClick={() => {
-                      setClassSchoolId(schools[0]?.id || '');
-                      setClassModal(true);
-                    }}>+ Sınıf Ekle</button>
+                  {/* Users Search & Filter Bar */}
+                  <div className="filter-bar">
+                    <div className="filter-item filter-item-search">
+                      <label className="form-label">Kullanıcı Ara</label>
+                      <input 
+                        type="text" 
+                        className="form-control" 
+                        placeholder="İsim veya e-posta ile ara..." 
+                        value={userSearchTerm}
+                        onChange={e => setUserSearchTerm(e.target.value)}
+                      />
+                    </div>
+                    <div className="filter-item">
+                      <label className="form-label">Rol Filtresi</label>
+                      <select 
+                        className="form-control" 
+                        value={roleFilter}
+                        onChange={e => setRoleFilter(e.target.value)}
+                      >
+                        <option value="">Tüm Roller</option>
+                        {ROLES.map(r => (
+                          <option key={r.value} value={r.value}>{r.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="filter-item">
+                      <label className="form-label">Yetkili Olduğu Okul</label>
+                      <select 
+                        className="form-control" 
+                        value={userSchoolFilter}
+                        onChange={e => setUserSchoolFilter(e.target.value)}
+                      >
+                        <option value="">Tüm Okullar</option>
+                        {schools.map(s => (
+                          <option key={s.id} value={s.id}>{s.name}</option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
 
                   <div className="table-card">
@@ -820,51 +1107,61 @@ export default function App() {
                       <table>
                         <thead>
                           <tr>
-                            <th>Sınıf</th>
-                            <th>Bağlı Okul</th>
-                            <th>Öğrenci Sayısı</th>
-                            <th>Atanmış Öğretmenler</th>
+                            <th>Kullanıcı Adı</th>
+                            <th>E-posta</th>
+                            <th>Rol</th>
+                            <th>Yetkili Olduğu Okullar</th>
                             <th style={{ textAlign: 'right' }}>İşlemler</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {classes.map((c) => (
-                            <tr key={c.id}>
-                              <td style={{ fontWeight: 'bold' }}>{c.name}</td>
-                              <td>{c.school_name || '-'}</td>
-                              <td><span className="badge badge-info">{c.student_count} Öğrenci</span></td>
-                              <td>
-                                {c.assigned_teachers && c.assigned_teachers.length > 0 ? (
-                                  c.assigned_teachers.map(t => (
-                                    <span className="tag" key={t.id}>
-                                      {t.name}
-                                      <span className="tag-remove" onClick={() => handleRemoveClass({ id: t.id, full_name: t.name, role: 'teacher' }, c.id, c.name)}>✕</span>
-                                    </span>
-                                  ))
-                                ) : (
-                                  <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Öğretmen atanmamış</span>
-                                )}
-                              </td>
-                              <td style={{ textAlign: 'right' }}>
-                                <div style={{ display: 'inline-flex', gap: '8px' }}>
-                                  <button className="btn btn-primary btn-sm" onClick={() => {
-                                    // Sınıf atayabileceğimiz öğretmenleri filtrele (profiles where role = teacher)
-                                    const teachersList = users.filter(u => u.role === 'teacher');
-                                    if (teachersList.length === 0) {
-                                      alert('Atanabilecek öğretmen rolünde kullanıcı bulunmuyor.');
-                                      return;
-                                    }
-                                    setSelectedClass(c.id);
-                                    setAssignClassModal({ id: teachersList[0].id, full_name: teachersList[0].full_name, role: 'teacher' });
-                                  }}>Öğretmen Ata</button>
-                                  <button className="btn btn-danger btn-sm" onClick={() => handleDeleteClass(c.id, c.name)}>Sil</button>
-                                </div>
-                              </td>
-                            </tr>
-                          ))}
-                          {classes.length === 0 && (
+                          {filteredUsers.map((u) => {
+                            const r = ROLES.find(item => item.value === u.role) || ROLES[0];
+                            return (
+                              <tr key={u.id}>
+                                <td style={{ fontWeight: 'bold' }}>{u.full_name || 'İsimsiz Kullanıcı'}</td>
+                                <td style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>{u.email || '-'}</td>
+                                <td>
+                                  <span className={`badge ${r.color}`}>{r.label}</span>
+                                </td>
+                                <td>
+                                  {u.assigned_schools && u.assigned_schools.length > 0 ? (
+                                    u.assigned_schools.map(s => (
+                                      <span className="tag" key={s.id}>
+                                        {s.name}
+                                        <span className="tag-remove" onClick={() => handleRemoveSchool(u, s.id, s.name)}>✕</span>
+                                      </span>
+                                    ))
+                                  ) : (
+                                    <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Okul atanmamış</span>
+                                  )}
+                                </td>
+                                <td style={{ textAlign: 'right' }}>
+                                  <div style={{ display: 'inline-flex', gap: '8px' }}>
+                                    <button className="btn btn-secondary btn-sm" title="Kimlik Bilgilerini Düzenle" onClick={() => {
+                                      setNewEmailInput(u.email || '');
+                                      setNewPasswordInput('');
+                                      setCredentialModal(u);
+                                    }}>👁️ Kimlik</button>
+                                    <button className="btn btn-secondary btn-sm" onClick={() => {
+                                      setSelectedRole(u.role);
+                                      setUserModal(u);
+                                    }}>Rol Değiştir</button>
+                                    {(u.role === 'teacher' || u.role === 'school_admin') && (
+                                      <button className="btn btn-primary btn-sm" onClick={() => {
+                                        setSelectedSchool(schools[0]?.id || '');
+                                        setAssignSchoolModal(u);
+                                      }}>Okul Ata</button>
+                                    )}
+                                    <button className="btn btn-danger btn-sm" onClick={() => handleDeleteUser(u.id, u.full_name || '')}>Sil</button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                          {filteredUsers.length === 0 && (
                             <tr>
-                              <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Kayıtlı sınıf bulunamadı. Önce bir okul ekleyin.</td>
+                              <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Aranan kriterlere uygun kullanıcı bulunamadı.</td>
                             </tr>
                           )}
                         </tbody>
@@ -877,15 +1174,60 @@ export default function App() {
               {/* TAB 5: STUDENTS */}
               {activeTab === 'students' && (
                 <>
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '20px' }}>
-                    <button className="btn btn-primary" onClick={() => {
-                      if (classes.length === 0) {
-                        alert('Öğrenci eklemek için önce en az bir sınıf oluşturmalısınız.');
-                        return;
-                      }
-                      setStudentClassId(classes[0].id);
-                      setStudentModal(true);
-                    }}>+ Yeni Öğrenci Ekle</button>
+                  {/* Search & Filter Bar */}
+                  <div className="filter-bar">
+                    <div className="filter-item filter-item-search">
+                      <label className="form-label">Öğrenci Ara</label>
+                      <input 
+                        type="text" 
+                        className="form-control" 
+                        placeholder="İsim veya kod ile ara..." 
+                        value={searchTerm}
+                        onChange={e => setSearchTerm(e.target.value)}
+                      />
+                    </div>
+                    <div className="filter-item">
+                      <label className="form-label">Okul Filtresi</label>
+                      <select 
+                        className="form-control" 
+                        value={schoolFilter}
+                        onChange={e => {
+                          setSchoolFilter(e.target.value);
+                          setClassFilter(''); // Reset class filter when school changes
+                        }}
+                      >
+                        <option value="">Tüm Okullar</option>
+                        {schools.map(s => (
+                          <option key={s.id} value={s.name}>{s.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="filter-item">
+                      <label className="form-label">Sınıf Filtresi</label>
+                      <select 
+                        className="form-control" 
+                        value={classFilter}
+                        onChange={e => setClassFilter(e.target.value)}
+                      >
+                        <option value="">Tüm Sınıflar</option>
+                        {classes
+                          .filter(c => !schoolFilter || c.school_name === schoolFilter)
+                          .map(c => (
+                            <option key={c.id} value={c.id}>{c.name} ({c.school_name})</option>
+                          ))
+                        }
+                      </select>
+                    </div>
+                    <div>
+                      <button className="btn btn-primary" onClick={() => {
+                        if (classes.length === 0) {
+                          alert('Öğrenci eklemek için önce en az bir sınıf oluşturmalısınız.');
+                          return;
+                        }
+                        setStudentClassId(classes[0].id);
+                        setStudentModal(true);
+                      }}>+ Yeni Öğrenci Ekle</button>
+                    </div>
                   </div>
 
                   <div className="table-card">
@@ -901,12 +1243,16 @@ export default function App() {
                           </tr>
                         </thead>
                         <tbody>
-                          {students.map((s) => (
+                          {filteredStudents.map((s) => (
                             <tr key={s.id}>
                               <td style={{ fontWeight: 'bold' }}>{s.name}</td>
                               <td>
-                                <code style={{ backgroundColor: '#f1f5f9', padding: '4px 8px', borderRadius: '4px', fontWeight: 'bold', fontSize: '13px', color: '#0f172a' }}>
-                                  {s.code}
+                                <code 
+                                  onClick={() => handleCopyStudentCode(s.name, s.code)}
+                                  style={{ backgroundColor: '#f1f5f9', padding: '4px 8px', borderRadius: '4px', fontWeight: 'bold', fontSize: '13px', color: '#3b82f6', cursor: 'pointer', border: '1px dashed #3b82f6', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                                  title="Kopyalamak için tıklayın (İsim - Kod)"
+                                >
+                                  {s.code} 📋
                                 </code>
                               </td>
                               <td>{s.class_name || '-'}</td>
@@ -916,9 +1262,9 @@ export default function App() {
                               </td>
                             </tr>
                           ))}
-                          {students.length === 0 && (
+                          {filteredStudents.length === 0 && (
                             <tr>
-                              <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Kayıtlı öğrenci bulunamadı.</td>
+                              <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Aranan kriterlere uygun öğrenci bulunamadı.</td>
                             </tr>
                           )}
                         </tbody>
@@ -1219,6 +1565,55 @@ export default function App() {
                 <button type="button" className="btn btn-secondary" onClick={() => setStudentModal(false)}>İptal</button>
                 <button type="submit" className="btn btn-primary" disabled={savingStudent || !studentClassId}>
                   {savingStudent ? 'Ekleniyor...' : 'Ekle'}
+                </button>
+              </footer>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 7: EDIT USER CREDENTIALS (EMAIL & PASSWORD) */}
+      {credentialModal && (
+        <div className="modal-overlay">
+          <div className="modal-content">
+            <header className="modal-header">
+              <h3 className="modal-title">Giriş Bilgilerini Düzenle (👁️)</h3>
+              <button className="btn btn-secondary btn-sm" onClick={() => setCredentialModal(null)} style={{ minWidth: 'auto', padding: '4px 8px' }}>✕</button>
+            </header>
+            <form onSubmit={handleUpdateCredentials}>
+              <div className="modal-body">
+                <p style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '16px', lineHeight: '1.4' }}>
+                  <strong>{credentialModal.full_name || 'Kullanıcı'}</strong> adlı kullanıcının e-posta adresini ve şifresini güncelleyin. 
+                  <br />
+                  <span style={{ color: 'var(--danger-color)', fontWeight: 'bold' }}>Not:</span> Güvenlik sebebiyle mevcut şifreler veritabanında şifrelenmiş olarak saklanır ve geri okunamaz. Şifreyi değiştirmek için yeni bir şifre girmeniz yeterlidir.
+                </p>
+                <div className="form-group">
+                  <label className="form-label">E-posta Adresi</label>
+                  <input 
+                    type="email" 
+                    className="form-control" 
+                    placeholder="ornek@okul.com" 
+                    value={newEmailInput}
+                    onChange={e => setNewEmailInput(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Yeni Şifre Belirle (Boş bırakılırsa değişmez)</label>
+                  <input 
+                    type="password" 
+                    className="form-control" 
+                    placeholder="En az 6 karakterli yeni şifre" 
+                    value={newPasswordInput}
+                    onChange={e => setNewPasswordInput(e.target.value)}
+                    minLength={6}
+                  />
+                </div>
+              </div>
+              <footer className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={() => setCredentialModal(null)}>İptal</button>
+                <button type="submit" className="btn btn-primary" disabled={savingCredentials}>
+                  {savingCredentials ? 'Güncelleniyor...' : 'Bilgileri Güncelle'}
                 </button>
               </footer>
             </form>

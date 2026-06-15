@@ -174,3 +174,167 @@ END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
 
 -- (Politikalar migration dosyasında tanımlıdır)
+
+-- 13. Admin Kimlik & Profil Yönetim Fonksiyonları ve Sütunları
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS email TEXT;
+
+-- Yeni kayıtlarda e-postayı da profiles tablosuna eşitlemek için trigger fonksiyonunu güncelle
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+RETURNS TRIGGER AS $$
+BEGIN
+  INSERT INTO public.profiles (id, full_name, role, email)
+  VALUES (
+    NEW.id, 
+    NEW.raw_user_meta_data->>'full_name', 
+    COALESCE(NEW.raw_user_meta_data->>'role', 'teacher'),
+    NEW.email
+  );
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+-- Mevcut kullanıcıların e-postalarını senkronize etme (bir kerelik)
+UPDATE public.profiles p
+SET email = u.email
+FROM auth.users u
+WHERE p.id = u.id AND p.email IS NULL;
+
+-- Admin için kullanıcı silme RPC fonksiyonu
+CREATE OR REPLACE FUNCTION public.delete_user_by_admin(target_user_id UUID)
+RETURNS VOID AS $$
+BEGIN
+  -- İşlemi yapanın super_admin olup olmadığını kontrol et
+  IF public.get_user_role(auth.uid()) <> 'super_admin' THEN
+    RAISE EXCEPTION 'Bu işlem için yetkiniz bulunmamaktadır.';
+  END IF;
+
+  -- auth.users tablosundan sil (ilişkili tüm tablolardan ON DELETE CASCADE ile otomatik silinir)
+  DELETE FROM auth.users WHERE id = target_user_id;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+-- Admin için kullanıcı e-posta ve şifre güncelleme RPC fonksiyonu
+CREATE OR REPLACE FUNCTION public.update_user_by_admin(
+    target_user_id UUID,
+    new_email TEXT,
+    new_password TEXT
+)
+RETURNS VOID AS $$
+BEGIN
+  -- İşlemi yapanın super_admin olup olmadığını kontrol et
+  IF public.get_user_role(auth.uid()) <> 'super_admin' THEN
+    RAISE EXCEPTION 'Bu işlem için yetkiniz bulunmamaktadır.';
+  END IF;
+
+  -- E-posta güncelleniyorsa
+  IF new_email IS NOT NULL AND new_email <> '' THEN
+    UPDATE auth.users 
+    SET email = new_email
+    WHERE id = target_user_id;
+    
+    UPDATE public.profiles
+    SET email = new_email
+    WHERE id = target_user_id;
+  END IF;
+
+  -- Şifre güncelleniyorsa
+  IF new_password IS NOT NULL AND new_password <> '' THEN
+    UPDATE auth.users 
+    SET encrypted_password = crypt(new_password, gen_salt('bf', 10)),
+        updated_at = NOW()
+    WHERE id = target_user_id;
+  END IF;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+
+-- 14. Veli Cihaz Push Token Tablosu (Expo Push Bildirimleri İçin)
+CREATE TABLE IF NOT EXISTS public.parent_push_tokens (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE NOT NULL,
+    push_token TEXT NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    UNIQUE(user_id, push_token)
+);
+
+ALTER TABLE public.parent_push_tokens ENABLE ROW LEVEL SECURITY;
+
+-- Veli kendi push tokenlarını ekleyebilir/silebilir
+CREATE POLICY "Veliler kendi tokenlarını yönetebilir" ON public.parent_push_tokens
+    FOR ALL
+    TO authenticated
+    USING (auth.uid() = user_id)
+    WITH CHECK (auth.uid() = user_id);
+
+-- 15. Bildirimler Tablosu (ParentDashboard ve Öğretmenlerin bildirim geçmişi için)
+CREATE TABLE IF NOT EXISTS public.notifications (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    parent_id UUID REFERENCES auth.users(id) ON DELETE CASCADE NOT NULL,
+    student_id UUID REFERENCES public.students(id) ON DELETE CASCADE NOT NULL,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    is_read BOOLEAN NOT NULL DEFAULT false,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
+
+-- Okuma Politikası: Veliler kendi çocuklarının bildirimlerini, öğretmenler ve adminler tüm bildirimleri görebilir
+CREATE POLICY "Bildirim okuma yetkisi" ON public.notifications
+    FOR SELECT
+    TO authenticated
+    USING (
+        auth.uid() = parent_id OR 
+        public.get_user_role(auth.uid()) IN ('super_admin', 'school_admin', 'teacher')
+    );
+
+-- Ekleme Politikası: Öğretmenler ve adminler bildirim ekleyebilir
+CREATE POLICY "Bildirim ekleme yetkisi" ON public.notifications
+    FOR INSERT
+    TO authenticated
+    WITH CHECK (
+        public.get_user_role(auth.uid()) IN ('super_admin', 'school_admin', 'teacher')
+    );
+
+-- Bildirim eklendiğinde Expo Push API'sine HTTP POST isteği gönderen tetikleyici
+CREATE OR REPLACE FUNCTION public.send_push_notification_on_insert()
+RETURNS TRIGGER AS $$
+DECLARE
+    parent_token_record RECORD;
+    payload JSONB;
+BEGIN
+    -- Öğrenciye bağlı velilerin push tokenlarını döngüye al
+    FOR parent_token_record IN
+        SELECT pt.push_token 
+        FROM public.parent_push_tokens pt
+        JOIN public.student_parents sp ON sp.parent_id = pt.user_id
+        WHERE sp.student_id = NEW.student_id
+    LOOP
+        -- Expo bildirim sunucusu için payload hazırla
+        payload := jsonb_build_object(
+            'to', parent_token_record.push_token,
+            'title', NEW.title,
+            'body', NEW.message,
+            'sound', 'default',
+            'data', jsonb_build_object('studentId', NEW.student_id)
+        );
+
+        -- HTTP POST ile asenkron istek at (pg_net eklentisi aracılığıyla)
+        PERFORM net.http_post(
+            url := 'https://exp.host/--/api/v2/push/send',
+            headers := '{"Content-Type": "application/json"}'::jsonb,
+            body := payload::text
+        );
+    END LOOP;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+-- notifications tablosunda her yeni kayıtta push bildirimini tetikle
+CREATE OR REPLACE TRIGGER on_notification_inserted
+    AFTER INSERT ON public.notifications
+    FOR EACH ROW
+    EXECUTE FUNCTION public.send_push_notification_on_insert();
+
+

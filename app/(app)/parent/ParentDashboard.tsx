@@ -9,10 +9,22 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  View
+  View,
+  Platform
 } from 'react-native';
+import * as Notifications from 'expo-notifications';
+import * as Device from 'expo-device';
+import Constants from 'expo-constants';
 import { useAuth } from '../../../context/AuthContext';
 import { supabase } from '../../../lib/supabase';
+
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+  } as any),
+});
 
 type ChildItem = {
   id: string;
@@ -203,7 +215,58 @@ export default function ParentDashboard() {
 
   useEffect(() => {
     fetchChildren();
-  }, []);
+    if (user?.id) {
+      registerForPushNotifications();
+    }
+  }, [user?.id]);
+
+  const registerForPushNotifications = async () => {
+    try {
+      if (!Device.isDevice) {
+        console.log('Fiziksel cihaz kullanılmalıdır (Emülatörlerde bildirim çalışmaz).');
+        return;
+      }
+      const { status: existingStatus } = await Notifications.getPermissionsAsync();
+      let finalStatus = existingStatus;
+      if (existingStatus !== 'granted') {
+        const { status } = await Notifications.requestPermissionsAsync();
+        finalStatus = status;
+      }
+      if (finalStatus !== 'granted') {
+        console.log('Bildirim izni alınamadı!');
+        return;
+      }
+
+      const projectId = Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
+      const tokenData = await Notifications.getExpoPushTokenAsync({
+        projectId
+      });
+      const token = tokenData.data;
+
+      if (token) {
+        const { error } = await supabase.from('parent_push_tokens').upsert(
+          { user_id: user?.id, push_token: token },
+          { onConflict: 'user_id,push_token' }
+        );
+        if (error) {
+          console.log('Push token veritabanına kaydedilemedi:', error.message);
+        } else {
+          console.log('Push token başarıyla kaydedildi:', token);
+        }
+      }
+
+      if (Platform.OS === 'android') {
+        await Notifications.setNotificationChannelAsync('default', {
+          name: 'default',
+          importance: Notifications.AndroidImportance.MAX,
+          vibrationPattern: [0, 250, 250, 250],
+          lightColor: '#FF231F7C',
+        });
+      }
+    } catch (e) {
+      console.log('registerForPushNotifications exception:', e);
+    }
+  };
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -418,7 +481,7 @@ export default function ParentDashboard() {
               <View style={styles.noteCardHeader}>
                 <Text style={styles.noteCardTitle}>📝 Öğretmen Notu</Text>
               </View>
-              <Text style={styles.noteCardText}>"{todayGrades.note}"</Text>
+              <Text style={styles.noteCardText}>&quot;{todayGrades.note}&quot;</Text>
             </View>
           )}
 

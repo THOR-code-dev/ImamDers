@@ -1,4 +1,4 @@
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useFocusEffect } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -11,9 +11,11 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  View
+  View,
+  AppState
 } from 'react-native';
 import ViewShot from 'react-native-view-shot';
+import * as Clipboard from 'expo-clipboard';
 import { supabase } from '../../../lib/supabase';
 
 type Student = { id: string; name: string; code?: string };
@@ -85,9 +87,26 @@ export default function ClassDetailScreen() {
   // Hangi öğrencinin not girişinin açık olduğunu tutan state
   const [activeNoteStudent, setActiveNoteStudent] = useState<string | null>(null);
 
-  useEffect(() => { fetchClassData(); }, [id]);
+  // Focus olduğunda verileri yeniden çek (tarih değişmiş olabilir, önbellek temizlenir)
+  useFocusEffect(
+    React.useCallback(() => {
+      fetchClassData();
+    }, [id])
+  );
 
-  const fetchClassData = async () => {
+  // Uygulama arka plandan ön plana geldiğinde (aktifleştiğinde) verileri güncelle
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState === 'active') {
+        fetchClassData();
+      }
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, [id]);
+
+  async function fetchClassData() {
     setLoading(true);
     const { data: classData } = await supabase.from('classes').select('name').eq('id', id).single();
     if (classData) setClassName(classData.name);
@@ -118,7 +137,7 @@ export default function ClassDetailScreen() {
       setAttendance(attMap);
     }
     setLoading(false);
-  };
+  }
 
   const handleGradeChange = (studentId: string, field: 'ezber' | 'yuzune' | 'davranis', value: string) => {
     let numValue: number | null = parseInt(value);
@@ -325,6 +344,13 @@ export default function ClassDetailScreen() {
     );
   };
 
+  const copyStudentCode = async (studentName: string, studentCode: string) => {
+    if (!studentCode) return;
+    const textToCopy = `${studentName} - ${studentCode}`;
+    await Clipboard.setStringAsync(textToCopy);
+    Alert.alert('Kopyalandı', `"${textToCopy}" panoya kopyalandı. Velinize doğrudan yapıştırıp gönderebilirsiniz.`);
+  };
+
   const exportDailyImage = async () => {
     const currentRef = dailyRef.current;
     if (!currentRef?.capture) return;
@@ -489,7 +515,13 @@ export default function ClassDetailScreen() {
                           <View style={{ flex: 1 }}>
                             <Text style={[styles.cellText, { fontWeight: 'bold' }]} numberOfLines={1}>{student.name}</Text>
                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
-                              {student.code && <Text style={{ fontSize: 11, color: '#6b7280' }}>Kod: {student.code}</Text>}
+                              {student.code && (
+                                <TouchableOpacity onPress={() => copyStudentCode(student.name, student.code || '')}>
+                                  <Text style={{ fontSize: 11, color: '#3b82f6', fontWeight: 'bold', textDecorationLine: 'underline' }}>
+                                    Kod: {student.code} 📋
+                                  </Text>
+                                </TouchableOpacity>
+                              )}
                               {!isExporting && (
                                 <TouchableOpacity 
                                   style={[styles.noteIndicator, hasNote && styles.noteIndicatorActive]}
@@ -565,7 +597,13 @@ export default function ClassDetailScreen() {
                         )}
                         <View style={{ flex: 1 }}>
                           <Text style={[styles.cellText, { fontWeight: 'bold' }]} numberOfLines={1}>{student.name}</Text>
-                          {student.code && <Text style={{ fontSize: 11, color: '#6b7280' }}>Kod: {student.code}</Text>}
+                          {student.code && (
+                            <TouchableOpacity onPress={() => copyStudentCode(student.name, student.code || '')}>
+                              <Text style={{ fontSize: 11, color: '#3b82f6', fontWeight: 'bold', textDecorationLine: 'underline', marginTop: 2 }}>
+                                Kod: {student.code} 📋
+                              </Text>
+                            </TouchableOpacity>
+                          )}
                         </View>
                       </View>
                       
@@ -806,7 +844,7 @@ const styles = StyleSheet.create({
     alignItems: 'center'
   },
   actionBtn: {
-    backgroundColor: '#2563eb', paddingHorizontal: 12, paddingVertical: 9,
+    backgroundColor: '#7c3aed', paddingHorizontal: 12, paddingVertical: 9,
     borderRadius: 8, justifyContent: 'center', alignItems: 'center',
   },
   actionBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 13 },
