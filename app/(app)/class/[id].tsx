@@ -20,6 +20,15 @@ import { supabase } from '../../../lib/supabase';
 
 type Student = { id: string; name: string; code?: string };
 
+type ColumnConfigItem = {
+  key: string;
+  label: string;
+  short: string;
+  type: 'number' | 'boolean';
+  min?: number;
+  max?: number;
+};
+
 type GradeRecord = {
   id?: string;
   student_id: string;
@@ -28,13 +37,33 @@ type GradeRecord = {
   davranis: number | null;
   hadis: boolean | null;
   note: string | null;
+  grades_data?: Record<string, any>;
 };
 
 type AttendanceStatus = 'present' | 'absent' | 'late' | 'excused';
 
 // Haftalık rapor için
-type DayGrade = { ezber: number | null; yuzune: number | null; davranis: number | null; hadis: boolean | null };
+type DayGrade = { 
+  ezber: number | null; 
+  yuzune: number | null; 
+  davranis: number | null; 
+  hadis: boolean | null;
+  grades_data?: Record<string, any>;
+};
 type WeeklyGrades = Record<string, Record<string, DayGrade>>; // studentId -> date -> grades
+
+const DEFAULT_COLUMNS: ColumnConfigItem[] = [
+  { key: 'ezber', label: 'Ezber', short: 'E', type: 'number', min: 0, max: 10 },
+  { key: 'yuzune', label: 'Yüzüne', short: 'Y', type: 'number', min: 0, max: 10 },
+  { key: 'davranis', label: 'Sınıf İçi', short: 'S', type: 'number', min: 0, max: 10 },
+  { key: 'hadis', label: 'Hadis', short: 'H', type: 'boolean' }
+];
+
+const HAFIZLIK_COLUMNS: ColumnConfigItem[] = [
+  { key: 'bugunun_dersi', label: 'Bugünün Dersi', short: 'BD', type: 'number', min: 0, max: 10 },
+  { key: 'yarinin_dersi', label: 'Yarının Dersi', short: 'YD', type: 'number', min: 0, max: 10 },
+  { key: 'davranis', label: 'Sınıf İçi', short: 'S', type: 'number', min: 0, max: 10 }
+];
 
 const DAY_NAMES: Record<number, string> = { 2: 'Sal', 3: 'Çar', 4: 'Per', 5: 'Cum', 6: 'Cmt' };
 
@@ -63,6 +92,12 @@ export default function ClassDetailScreen() {
   const [savingAttendance, setSavingAttendance] = useState(false);
   const [className, setClassName] = useState('');
   const [activeTab, setActiveTab] = useState<'grades' | 'attendance'>('grades');
+  const [columnsConfig, setColumnsConfig] = useState<ColumnConfigItem[]>(DEFAULT_COLUMNS);
+  const [columnsModalVisible, setColumnsModalVisible] = useState(false);
+  const [editingColumns, setEditingColumns] = useState<ColumnConfigItem[]>([]);
+  const [newColLabel, setNewColLabel] = useState('');
+  const [newColType, setNewColType] = useState<'number' | 'boolean'>('number');
+  const [savingColumns, setSavingColumns] = useState(false);
 
   // Yoklama Sihirbazı (Wizard) State'leri
   const [wizardVisible, setWizardVisible] = useState(false);
@@ -87,6 +122,10 @@ export default function ClassDetailScreen() {
   // Hangi öğrencinin not girişinin açık olduğunu tutan state
   const [activeNoteStudent, setActiveNoteStudent] = useState<string | null>(null);
 
+  // Veri yükleme tarihini ve sınıf ID'sini tutacak referanslar (gün içi kayıpları engellemek için)
+  const loadedDateRef = useRef<string>('');
+  const loadedClassIdRef = useRef<string>('');
+
   // Focus olduğunda verileri yeniden çek (tarih değişmiş olabilir, önbellek temizlenir)
   useFocusEffect(
     React.useCallback(() => {
@@ -106,10 +145,25 @@ export default function ClassDetailScreen() {
     };
   }, [id]);
 
-  async function fetchClassData() {
+  async function fetchClassData(force = false) {
+    const currentToday = new Date().toISOString().split('T')[0];
+    const classIdStr = Array.isArray(id) ? id[0] : id || '';
+
+    // Gün değişmediyse, sınıf ID'si aynıysa ve force=true değilse fetch işlemini atla
+    if (!force && loadedDateRef.current === currentToday && loadedClassIdRef.current === classIdStr) {
+      return;
+    }
+
     setLoading(true);
-    const { data: classData } = await supabase.from('classes').select('name').eq('id', id).single();
-    if (classData) setClassName(classData.name);
+    const { data: classData } = await supabase.from('classes').select('name, columns_config').eq('id', id).single();
+    if (classData) {
+      setClassName(classData.name);
+      if (classData.columns_config && Array.isArray(classData.columns_config)) {
+        setColumnsConfig(classData.columns_config);
+      } else {
+        setColumnsConfig(DEFAULT_COLUMNS);
+      }
+    }
 
     const { data: stdData } = await supabase.from('students').select('*').eq('class_id', id).order('name');
     const { data: gradesData } = await supabase.from('grades').select('*').eq('evaluation_date', today);
@@ -121,9 +175,28 @@ export default function ClassDetailScreen() {
       const gradesMap: Record<string, GradeRecord> = {};
       stdData.forEach((s: Student) => {
         const existing = gradesData?.find((g: any) => g.student_id === s.id);
-        gradesMap[s.id] = existing
-          ? { id: existing.id, student_id: s.id, ezber: existing.ezber, yuzune: existing.yuzune, davranis: existing.davranis, hadis: existing.hadis, note: existing.note }
-          : { student_id: s.id, ezber: null, yuzune: null, davranis: null, hadis: null, note: '' };
+        if (existing) {
+          gradesMap[s.id] = {
+            id: existing.id,
+            student_id: s.id,
+            ezber: existing.ezber,
+            yuzune: existing.yuzune,
+            davranis: existing.davranis,
+            hadis: existing.hadis,
+            note: existing.note,
+            grades_data: existing.grades_data || {}
+          };
+        } else {
+          gradesMap[s.id] = {
+            student_id: s.id,
+            ezber: null,
+            yuzune: null,
+            davranis: null,
+            hadis: null,
+            note: '',
+            grades_data: {}
+          };
+        }
       });
       setGrades(gradesMap);
 
@@ -136,14 +209,46 @@ export default function ClassDetailScreen() {
       });
       setAttendance(attMap);
     }
+
+    // Yükleme başarılı olduktan sonra ref değerlerini güncelle
+    loadedDateRef.current = currentToday;
+    loadedClassIdRef.current = classIdStr;
     setLoading(false);
   }
 
-  const handleGradeChange = (studentId: string, field: 'ezber' | 'yuzune' | 'davranis', value: string) => {
+  const getGradeValue = (studentId: string, colKey: string) => {
+    const g = grades[studentId];
+    if (!g) return null;
+    if (g.grades_data && g.grades_data[colKey] !== undefined) {
+      return g.grades_data[colKey];
+    }
+    if (colKey === 'ezber') return g.ezber;
+    if (colKey === 'yuzune') return g.yuzune;
+    if (colKey === 'davranis') return g.davranis;
+    if (colKey === 'hadis') return g.hadis;
+    return null;
+  };
+
+  const handleGradeChange = (studentId: string, colKey: string, value: string) => {
     let numValue: number | null = parseInt(value);
     if (isNaN(numValue)) numValue = null;
     if (numValue !== null && numValue > 10) numValue = 10;
-    setGrades(prev => ({ ...prev, [studentId]: { ...prev[studentId], [field]: numValue } }));
+    
+    setGrades(prev => {
+      const studentGrade = prev[studentId] || { student_id: studentId, ezber: null, yuzune: null, davranis: null, hadis: null, note: '', grades_data: {} };
+      const nextGradesData = { ...studentGrade.grades_data, [colKey]: numValue };
+      
+      const updated = {
+        ...studentGrade,
+        grades_data: nextGradesData
+      };
+      
+      if (colKey === 'ezber') updated.ezber = numValue;
+      else if (colKey === 'yuzune') updated.yuzune = numValue;
+      else if (colKey === 'davranis') updated.davranis = numValue;
+      
+      return { ...prev, [studentId]: updated };
+    });
   };
 
   const handleNoteChange = (studentId: string, value: string) => {
@@ -157,11 +262,23 @@ export default function ClassDetailScreen() {
     }));
   };
 
-  const toggleHadis = (studentId: string) => {
+  const toggleHadis = (studentId: string, colKey: string) => {
     setGrades(prev => {
-      const current = prev[studentId].hadis;
+      const studentGrade = prev[studentId] || { student_id: studentId, ezber: null, yuzune: null, davranis: null, hadis: null, note: '', grades_data: {} };
+      const current = studentGrade.grades_data?.[colKey] !== undefined 
+        ? studentGrade.grades_data[colKey] 
+        : (colKey === 'hadis' ? studentGrade.hadis : null);
+        
       const next = current === null ? true : current === true ? false : null;
-      return { ...prev, [studentId]: { ...prev[studentId], hadis: next } };
+      const nextGradesData = { ...studentGrade.grades_data, [colKey]: next };
+      
+      const updated = {
+        ...studentGrade,
+        grades_data: nextGradesData
+      };
+      if (colKey === 'hadis') updated.hadis = next;
+      
+      return { ...prev, [studentId]: updated };
     });
   };
 
@@ -179,18 +296,36 @@ export default function ClassDetailScreen() {
       for (const link of parentLinks) {
         const student = students.find(s => s.id === link.student_id);
         const g = grades[link.student_id];
-        if (student && g && (g.ezber !== null || g.yuzune !== null || g.davranis !== null || (g.note && g.note.trim()))) {
-          let message = `Sayın Velimiz, Öğrencimiz ${student.name}'in bugünkü (${today}) ders puanları girildi: Ezber: ${g.ezber ?? '-'}, Yüzüne: ${g.yuzune ?? '-'}, Davranış: ${g.davranis ?? '-'}.`;
-          if (g.note && g.note.trim()) {
-            message += ` Öğretmen Notu: "${g.note}"`;
+        if (student && g) {
+          const hasAnyGrade = columnsConfig.some(col => {
+            const val = getGradeValue(link.student_id, col.key);
+            return val !== null && val !== undefined;
+          }) || (g.note && g.note.trim());
+
+          if (hasAnyGrade) {
+            let message = `Sayın Velimiz, Öğrencimiz ${student.name}'in bugünkü (${today}) ders puanları girildi: `;
+            const gradeTexts = columnsConfig.map(col => {
+              const val = getGradeValue(link.student_id, col.key);
+              let valStr = '-';
+              if (col.type === 'boolean') {
+                valStr = val === true ? 'Evet' : val === false ? 'Hayır' : '-';
+              } else if (val !== null && val !== undefined) {
+                valStr = val.toString();
+              }
+              return `${col.label}: ${valStr}`;
+            });
+            message += gradeTexts.join(', ') + '.';
+            if (g.note && g.note.trim()) {
+              message += ` Öğretmen Notu: "${g.note}"`;
+            }
+            notificationsToInsert.push({
+              parent_id: link.parent_id,
+              student_id: link.student_id,
+              title: 'Ders Durumu & Öğretmen Notu',
+              message: message,
+              is_read: false
+            });
           }
-          notificationsToInsert.push({
-            parent_id: link.parent_id,
-            student_id: link.student_id,
-            title: 'Ders Durumu & Öğretmen Notu',
-            message: message,
-            is_read: false
-          });
         }
       }
 
@@ -245,22 +380,27 @@ export default function ClassDetailScreen() {
 
   const saveGrades = async () => {
     setSaving(true);
-    const toUpsert = Object.values(grades).map(g => ({
-      student_id: g.student_id,
-      evaluation_date: today,
-      ezber: g.ezber,
-      yuzune: g.yuzune,
-      davranis: g.davranis,
-      hadis: g.hadis,
-      note: g.note || null
-    }));
+    const toUpsert = Object.values(grades).map(g => {
+      const record: any = {
+        student_id: g.student_id,
+        evaluation_date: today,
+        ezber: g.ezber,
+        yuzune: g.yuzune,
+        davranis: g.davranis,
+        hadis: g.hadis,
+        grades_data: g.grades_data || {},
+        note: g.note || null
+      };
+      if (g.id) record.id = g.id;
+      return record;
+    });
     const { error } = await supabase.from('grades').upsert(toUpsert, { onConflict: 'student_id,evaluation_date' });
     if (error) {
       Alert.alert('Hata', 'Puanlar kaydedilemedi: ' + error.message);
     } else {
       await sendMockNotificationsForGrades();
       Alert.alert('Başarılı', 'Puanlar ve günlük notlar kaydedildi, velilere bildirim gönderildi.');
-      fetchClassData();
+      fetchClassData(true);
     }
     setSaving(false);
   };
@@ -286,7 +426,7 @@ export default function ClassDetailScreen() {
     } else {
       await sendMockNotificationsForAttendance(currentAttMap);
       Alert.alert('Başarılı', 'Yoklama başarıyla kaydedildi ve velilere bildirim gönderildi.');
-      fetchClassData();
+      fetchClassData(true);
     }
     setSavingAttendance(false);
   };
@@ -317,7 +457,7 @@ export default function ClassDetailScreen() {
     if (studentNames.length === 0) { setAddingStudent(false); return; }
     const { error } = await supabase.from('students').insert(studentNames.map(name => ({ name, class_id: id })));
     if (error) Alert.alert('Hata', 'Öğrenciler eklenemedi.');
-    else { setNewStudentName(''); setModalVisible(false); fetchClassData(); }
+    else { setNewStudentName(''); setModalVisible(false); fetchClassData(true); }
     setAddingStudent(false);
   };
 
@@ -336,7 +476,7 @@ export default function ClassDetailScreen() {
               Alert.alert('Hata', 'Öğrenci silinemedi: ' + error.message);
             } else {
               Alert.alert('Başarılı', 'Öğrenci silindi.');
-              fetchClassData();
+              fetchClassData(true);
             }
           }
         }
@@ -379,7 +519,7 @@ export default function ClassDetailScreen() {
 
     const { data } = await supabase
       .from('grades')
-      .select('student_id, evaluation_date, ezber, yuzune, davranis, hadis')
+      .select('student_id, evaluation_date, ezber, yuzune, davranis, hadis, grades_data')
       .in('student_id', studentIds)
       .in('evaluation_date', dates);
 
@@ -387,7 +527,13 @@ export default function ClassDetailScreen() {
     students.forEach(s => { map[s.id] = {}; });
     (data ?? []).forEach((g: any) => {
       if (!map[g.student_id]) map[g.student_id] = {};
-      map[g.student_id][g.evaluation_date] = { ezber: g.ezber, yuzune: g.yuzune, davranis: g.davranis, hadis: g.hadis };
+      map[g.student_id][g.evaluation_date] = { 
+        ezber: g.ezber, 
+        yuzune: g.yuzune, 
+        davranis: g.davranis, 
+        hadis: g.hadis,
+        grades_data: g.grades_data || {}
+      };
     });
     setWeeklyGrades(map);
     setWeeklyLoading(false);
@@ -412,7 +558,17 @@ export default function ClassDetailScreen() {
 
   const total = (g: DayGrade | undefined) => {
     if (!g) return null;
-    const vals = [g.ezber, g.yuzune, g.davranis].filter(v => v !== null) as number[];
+    const numCols = columnsConfig.filter(col => col.type === 'number');
+    const vals = numCols.map(col => {
+      if (g.grades_data && g.grades_data[col.key] !== undefined) {
+        return g.grades_data[col.key];
+      }
+      if (col.key === 'ezber') return g.ezber;
+      if (col.key === 'yuzune') return g.yuzune;
+      if (col.key === 'davranis') return g.davranis;
+      return null;
+    }).filter(v => v !== null) as number[];
+    
     return vals.length > 0 ? vals.reduce((a, b) => a + b, 0) : null;
   };
 
@@ -435,7 +591,7 @@ export default function ClassDetailScreen() {
           <Text style={styles.actionBtnText}>+ Öğrenci</Text>
         </TouchableOpacity>
         
-        <View style={{ flexDirection: 'row', gap: 8 }}>
+        <View style={styles.headerRightButtons}>
           {activeTab === 'grades' ? (
             <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#10b981' }]} onPress={saveGrades}>
               {saving ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.actionBtnText}>Kaydet & Bildir 🔔</Text>}
@@ -459,9 +615,20 @@ export default function ClassDetailScreen() {
           </TouchableOpacity>
           
           {activeTab === 'grades' && (
-            <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#8b5cf6' }]} onPress={openWeeklyReport}>
-              <Text style={styles.actionBtnText}>Haftalık</Text>
-            </TouchableOpacity>
+            <>
+              <TouchableOpacity 
+                style={[styles.actionBtn, { backgroundColor: '#4b5563' }]} 
+                onPress={() => {
+                  setEditingColumns([...columnsConfig]);
+                  setColumnsModalVisible(true);
+                }}
+              >
+                <Text style={styles.actionBtnText}>⚙️ Sütunlar</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#8b5cf6' }]} onPress={openWeeklyReport}>
+                <Text style={styles.actionBtnText}>Haftalık</Text>
+              </TouchableOpacity>
+            </>
           )}
         </View>
       </View>
@@ -487,17 +654,17 @@ export default function ClassDetailScreen() {
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
           {/* @ts-ignore */}
           <ViewShot ref={dailyRef} options={{ format: 'png', quality: 0.9 }} style={styles.captureContainer}>
-            
             {activeTab === 'grades' ? (
               // GRADES VIEW
               <View>
                 <View style={styles.tableHeader}>
                   <Text style={[styles.headerCell, { flex: 2, textAlign: 'left' }]}>{className} — Puanlar ({today})</Text>
                   <View style={styles.headerScores}>
-                    <Text style={styles.headerScoreText}>Ezber</Text>
-                    <Text style={styles.headerScoreText}>Yüzüne</Text>
-                    <Text style={styles.headerScoreText}>Sınıf içi</Text>
-                    <Text style={[styles.headerScoreText, { width: 50 }]}>Hadis</Text>
+                    {columnsConfig.map((col) => (
+                      <Text key={col.key} style={[styles.headerScoreText, { width: col.type === 'boolean' ? 50 : 60 }]}>
+                        {col.label}
+                      </Text>
+                    ))}
                   </View>
                 </View>
                 {students.map((student) => {
@@ -536,28 +703,41 @@ export default function ClassDetailScreen() {
                           </View>
                         </View>
                         <View style={styles.inputGroup}>
-                          <TextInput style={styles.gradeInput} keyboardType="numeric" maxLength={2}
-                            value={g?.ezber?.toString() || ''} onChangeText={v => handleGradeChange(student.id, 'ezber', v)} />
-                          <TextInput style={styles.gradeInput} keyboardType="numeric" maxLength={2}
-                            value={g?.yuzune?.toString() || ''} onChangeText={v => handleGradeChange(student.id, 'yuzune', v)} />
-                          <TextInput style={styles.gradeInput} keyboardType="numeric" maxLength={2}
-                            value={g?.davranis?.toString() || ''} onChangeText={v => handleGradeChange(student.id, 'davranis', v)} />
-                          <TouchableOpacity
-                            style={[
-                              styles.hadisBtn,
-                              g?.hadis === true && styles.hadisBtnPlus,
-                              g?.hadis === false && styles.hadisBtnMinus,
-                            ]}
-                            onPress={() => toggleHadis(student.id)}
-                          >
-                            <Text style={[
-                              styles.hadisBtnText,
-                              g?.hadis === true && styles.hadisBtnTextPlus,
-                              g?.hadis === false && styles.hadisBtnTextMinus,
-                            ]}>
-                              {g?.hadis === true ? '+' : g?.hadis === false ? '−' : '·'}
-                            </Text>
-                          </TouchableOpacity>
+                          {columnsConfig.map((col) => {
+                            const val = getGradeValue(student.id, col.key);
+                            if (col.type === 'boolean') {
+                              return (
+                                <TouchableOpacity
+                                  key={col.key}
+                                  style={[
+                                    styles.hadisBtn,
+                                    val === true && styles.hadisBtnPlus,
+                                    val === false && styles.hadisBtnMinus,
+                                  ]}
+                                  onPress={() => toggleHadis(student.id, col.key)}
+                                >
+                                  <Text style={[
+                                    styles.hadisBtnText,
+                                    val === true && styles.hadisBtnTextPlus,
+                                    val === false && styles.hadisBtnTextMinus,
+                                  ]}>
+                                    {val === true ? '+' : val === false ? '−' : '·'}
+                                  </Text>
+                                </TouchableOpacity>
+                              );
+                            } else {
+                              return (
+                                <TextInput
+                                  key={col.key}
+                                  style={styles.gradeInput}
+                                  keyboardType="numeric"
+                                  maxLength={2}
+                                  value={val?.toString() || ''}
+                                  onChangeText={v => handleGradeChange(student.id, col.key, v)}
+                                />
+                              );
+                            }
+                          })}
                         </View>
                       </View>
                       
@@ -754,6 +934,116 @@ export default function ClassDetailScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
+      {/* Sütun Düzenleme Modalı */}
+      <Modal visible={columnsModalVisible} transparent animationType="slide">
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { maxHeight: '85%' }]}>
+            <Text style={styles.modalTitle}>Sınıf Sütunlarını Düzenle ⚙️</Text>
+            
+            <ScrollView style={{ width: '100%', maxHeight: 350 }}>
+              {/* Şablon Seçimi */}
+              <Text style={styles.columnsSectionTitle}>Hazır Şablonlar</Text>
+              <View style={styles.templateBtnRow}>
+                <TouchableOpacity 
+                  style={[styles.templateBtn, editingColumns.length === 4 && editingColumns.some(c => c.key === 'ezber') && styles.templateBtnActive]} 
+                  onPress={() => setEditingColumns(DEFAULT_COLUMNS)}
+                >
+                  <Text style={[styles.templateBtnText, editingColumns.length === 4 && editingColumns.some(c => c.key === 'ezber') && styles.templateBtnTextActive]}>4. Sınıf Şablonu</Text>
+                </TouchableOpacity>
+                <TouchableOpacity 
+                  style={[styles.templateBtn, editingColumns.length === 3 && editingColumns.some(c => c.key === 'bugunun_dersi') && styles.templateBtnActive]} 
+                  onPress={() => setEditingColumns(HAFIZLIK_COLUMNS)}
+                >
+                  <Text style={[styles.templateBtnText, editingColumns.length === 3 && editingColumns.some(c => c.key === 'bugunun_dersi') && styles.templateBtnTextActive]}>5. Sınıf Hafızlık</Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Mevcut Sütunlar */}
+              <Text style={styles.columnsSectionTitle}>Aktif Sütunlar</Text>
+              {editingColumns.map((col, idx) => (
+                <View key={col.key || idx} style={styles.columnEditRow}>
+                  <Text style={styles.columnEditText}>
+                    {col.label} ({col.type === 'number' ? 'Sayı' : 'Evet/Hayır'})
+                  </Text>
+                  <TouchableOpacity onPress={() => setEditingColumns(prev => prev.filter(c => c.key !== col.key))}>
+                    <Text style={styles.columnEditRemove}>✕ Kaldır</Text>
+                  </TouchableOpacity>
+                </View>
+              ))}
+
+              {/* Yeni Sütun Ekle */}
+              <Text style={styles.columnsSectionTitle}>Yeni Sütun Ekle</Text>
+              <View style={styles.addColumnRow}>
+                <TextInput 
+                  style={styles.addColumnInput} 
+                  placeholder="Sütun Adı (Örn: Tecvid)" 
+                  value={newColLabel} 
+                  onChangeText={setNewColLabel}
+                />
+                <TouchableOpacity 
+                  style={[styles.templateBtn, { flex: 1, paddingVertical: 6, marginHorizontal: 4 }, newColType === 'number' && styles.templateBtnActive]}
+                  onPress={() => setNewColType('number')}
+                >
+                  <Text style={[styles.templateBtnText, newColType === 'number' && styles.templateBtnTextActive]}>Sayı</Text>
+                </TouchableOpacity>
+                <TouchableOpacity 
+                  style={[styles.templateBtn, { flex: 1, paddingVertical: 6 }, newColType === 'boolean' && styles.templateBtnActive]}
+                  onPress={() => setNewColType('boolean')}
+                >
+                  <Text style={[styles.templateBtnText, newColType === 'boolean' && styles.templateBtnTextActive]}>Hadis</Text>
+                </TouchableOpacity>
+                <TouchableOpacity 
+                  style={styles.addColumnBtn}
+                  onPress={() => {
+                    if (!newColLabel.trim()) return;
+                    const key = 'custom_' + Date.now();
+                    const newCol: ColumnConfigItem = {
+                      key,
+                      label: newColLabel.trim(),
+                      short: newColLabel.trim().substring(0, 2).toUpperCase(),
+                      type: newColType
+                    };
+                    setEditingColumns(prev => [...prev, newCol]);
+                    setNewColLabel('');
+                  }}
+                >
+                  <Text style={styles.addColumnBtnText}>Ekle</Text>
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
+
+            <View style={[styles.modalButtons, { marginTop: 20 }]}>
+              <TouchableOpacity style={[styles.modalBtn, { backgroundColor: '#ef4444' }]} onPress={() => setColumnsModalVisible(false)}>
+                <Text style={styles.modalBtnText}>İptal</Text>
+              </TouchableOpacity>
+              <TouchableOpacity 
+                style={[styles.modalBtn, { backgroundColor: '#10b981' }]} 
+                onPress={async () => {
+                  setSavingColumns(true);
+                  const { error } = await supabase
+                    .from('classes')
+                    .update({ columns_config: editingColumns })
+                    .eq('id', id);
+                    
+                  if (error) {
+                    Alert.alert('Hata', 'Sütunlar kaydedilemedi: ' + error.message);
+                  } else {
+                    setColumnsConfig(editingColumns);
+                    setColumnsModalVisible(false);
+                    Alert.alert('Başarılı', 'Sınıf sütunları güncellendi.');
+                    fetchClassData(true);
+                  }
+                  setSavingColumns(false);
+                }}
+                disabled={savingColumns}
+              >
+                {savingColumns ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.modalBtnText}>Kaydet</Text>}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
       {/* Weekly Report Modal */}
       <Modal visible={weeklyModal} transparent animationType="slide">
         <View style={styles.modalOverlay}>
@@ -776,11 +1066,12 @@ export default function ClassDetailScreen() {
                         <View key={d} style={styles.weeklyDayGroup}>
                           <Text style={[styles.weeklyDayLabel, styles.weeklyHeaderText]}>{dayLabel(d)}</Text>
                           <View style={styles.weeklySubHeader}>
-                            <Text style={styles.weeklySubText}>E</Text>
-                            <Text style={styles.weeklySubText}>Y</Text>
-                            <Text style={styles.weeklySubText}>S</Text>
+                            {columnsConfig.map((col) => (
+                              <Text key={col.key} style={styles.weeklySubText}>
+                                {col.short || col.label[0]}
+                              </Text>
+                            ))}
                             <Text style={[styles.weeklySubText, { color: '#7c3aed' }]}>T</Text>
-                            <Text style={[styles.weeklySubText, { color: '#d97706' }]}>H</Text>
                           </View>
                         </View>
                       ))}
@@ -797,12 +1088,27 @@ export default function ClassDetailScreen() {
                           return (
                             <View key={d} style={styles.weeklyDayGroup}>
                               <View style={styles.weeklySubHeader}>
-                                <Text style={styles.weeklyCell}>{g?.ezber ?? '-'}</Text>
-                                <Text style={styles.weeklyCell}>{g?.yuzune ?? '-'}</Text>
-                                <Text style={styles.weeklyCell}>{g?.davranis ?? '-'}</Text>
-                                <Text style={[styles.weeklyCell, { color: '#7c3aed', fontWeight: 'bold' }]}>{t ?? '-'}</Text>
-                                <Text style={[styles.weeklyCell, { color: '#d97706', fontWeight: 'bold' }]}>
-                                  {g?.hadis === true ? '+' : g?.hadis === false ? '−' : '-'}
+                                {columnsConfig.map((col) => {
+                                  const val = g?.grades_data?.[col.key] !== undefined
+                                    ? g.grades_data[col.key]
+                                    : (g ? (g as any)[col.key] : null);
+                                    
+                                  if (col.type === 'boolean') {
+                                    return (
+                                      <Text key={col.key} style={[styles.weeklyCell, { color: '#d97706', fontWeight: 'bold' }]}>
+                                        {val === true ? '+' : val === false ? '−' : '-'}
+                                      </Text>
+                                    );
+                                  } else {
+                                    return (
+                                      <Text key={col.key} style={styles.weeklyCell}>
+                                        {val ?? '-'}
+                                      </Text>
+                                    );
+                                  }
+                                })}
+                                <Text style={[styles.weeklyCell, { color: '#7c3aed', fontWeight: 'bold' }]}>
+                                  {t ?? '-'}
                                 </Text>
                               </View>
                             </View>
@@ -839,9 +1145,18 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#fff' },
   headerButtons: {
     flexDirection: 'row', justifyContent: 'space-between',
-    padding: 12, backgroundColor: '#f9fafb',
+    padding: 10, backgroundColor: '#f9fafb',
     borderBottomWidth: 1, borderBottomColor: '#e5e7eb',
-    alignItems: 'center'
+    alignItems: 'center', flexWrap: 'wrap',
+    gap: 8
+  },
+  headerRightButtons: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    justifyContent: 'flex-end',
+    flexGrow: 1,
+    flexShrink: 1
   },
   actionBtn: {
     backgroundColor: '#7c3aed', paddingHorizontal: 12, paddingVertical: 9,
@@ -989,7 +1304,7 @@ const styles = StyleSheet.create({
     shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 5,
   },
   modalTitle: { fontSize: 18, fontWeight: 'bold', marginBottom: 14, textAlign: 'center' },
-  modalInput: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, padding: 12, fontSize: 15, marginBottom: 16 },
+  modalInput: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, padding: 12, fontSize: 15, marginBottom: 16, color: '#1e293b' },
   multilineInput: { height: 120 },
   modalButtons: { flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
   modalBtn: { flex: 1, paddingVertical: 12, borderRadius: 8, marginHorizontal: 2, alignItems: 'center' },
@@ -1108,4 +1423,19 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
+  
+  // Columns Modal
+  columnsSectionTitle: { fontSize: 14, fontWeight: 'bold', color: '#374151', marginTop: 12, marginBottom: 8 },
+  templateBtnRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  templateBtn: { flex: 1, backgroundColor: '#f3f4f6', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 6, alignItems: 'center', borderWidth: 1, borderColor: '#d1d5db' },
+  templateBtnActive: { backgroundColor: '#dbeafe', borderColor: '#3b82f6' },
+  templateBtnText: { fontSize: 12, fontWeight: 'bold', color: '#4b5563' },
+  templateBtnTextActive: { color: '#2563eb' },
+  columnEditRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
+  columnEditText: { fontSize: 13, color: '#1f2937', fontWeight: '500' },
+  columnEditRemove: { color: '#ef4444', fontWeight: 'bold', padding: 4 },
+  addColumnRow: { flexDirection: 'row', gap: 6, alignItems: 'center', marginTop: 12, backgroundColor: '#f9fafb', padding: 8, borderRadius: 6, borderWidth: 1, borderColor: '#e5e7eb' },
+  addColumnInput: { flex: 2, borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 6, paddingVertical: 6, paddingHorizontal: 8, fontSize: 12, backgroundColor: '#fff', color: '#000' },
+  addColumnBtn: { backgroundColor: '#7c3aed', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 6, justifyContent: 'center', alignItems: 'center' },
+  addColumnBtnText: { color: '#fff', fontSize: 12, fontWeight: 'bold' }
 });

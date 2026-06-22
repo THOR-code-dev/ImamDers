@@ -30,7 +30,9 @@ type ChildItem = {
   id: string;
   name: string;
   code: string;
+  class_id?: string;
   class_name?: string;
+  columns_config?: any[];
   school_name?: string;
 };
 
@@ -48,8 +50,16 @@ type HistoryItem = {
   yuzune: number | null;
   davranis: number | null;
   hadis: boolean | null;
+  grades_data?: Record<string, any>;
   attendance_status: string | null;
 };
+
+const DEFAULT_COLUMNS = [
+  { key: 'ezber', label: 'Ezber', short: 'E', type: 'number', min: 0, max: 10 },
+  { key: 'yuzune', label: 'Yüzüne', short: 'Y', type: 'number', min: 0, max: 10 },
+  { key: 'davranis', label: 'Sınıf İçi', short: 'S', type: 'number', min: 0, max: 10 },
+  { key: 'hadis', label: 'Hadis', short: 'H', type: 'boolean' }
+];
 
 export default function ParentDashboard() {
   const { user } = useAuth();
@@ -57,7 +67,14 @@ export default function ParentDashboard() {
   const [selectedChild, setSelectedChild] = useState<ChildItem | null>(null);
   
   // Dashboard details for selected child
-  const [todayGrades, setTodayGrades] = useState<{ ezber: number | null; yuzune: number | null; davranis: number | null; hadis: boolean | null; note: string | null } | null>(null);
+  const [todayGrades, setTodayGrades] = useState<{ 
+    ezber: number | null; 
+    yuzune: number | null; 
+    davranis: number | null; 
+    hadis: boolean | null; 
+    grades_data?: Record<string, any>; 
+    note: string | null 
+  } | null>(null);
   const [todayAttendance, setTodayAttendance] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [notifications, setNotifications] = useState<NotificationLog[]>([]);
@@ -77,7 +94,7 @@ export default function ParentDashboard() {
       // Velinin eşleştirdiği öğrencileri çek
       const { data: links, error: linkError } = await supabase
         .from('student_parents')
-        .select('student_id, students(id, name, code, classes(name, schools(name)))')
+        .select('student_id, students(id, name, code, class_id, classes(name, columns_config, schools(name)))')
         .eq('parent_id', user?.id);
 
       if (linkError) {
@@ -91,7 +108,9 @@ export default function ParentDashboard() {
           id: item.students.id,
           name: item.students.name,
           code: item.students.code,
+          class_id: item.students.class_id,
           class_name: item.students.classes?.name,
+          columns_config: item.students.classes?.columns_config,
           school_name: item.students.classes?.schools?.name,
         }));
         
@@ -130,7 +149,7 @@ export default function ParentDashboard() {
       // 1. Bugüne ait puanları çek
       const { data: gradesData } = await supabase
         .from('grades')
-        .select('ezber, yuzune, davranis, hadis, note')
+        .select('ezber, yuzune, davranis, hadis, grades_data, note')
         .eq('student_id', childId)
         .eq('evaluation_date', today)
         .maybeSingle();
@@ -164,7 +183,7 @@ export default function ParentDashboard() {
       // 4. Son 30 günlük geçmiş puan ve yoklama dökümünü birleştirerek çek
       const { data: pastGrades } = await supabase
         .from('grades')
-        .select('evaluation_date, ezber, yuzune, davranis, hadis')
+        .select('evaluation_date, ezber, yuzune, davranis, hadis, grades_data')
         .eq('student_id', childId)
         .order('evaluation_date', { ascending: false })
         .limit(30);
@@ -186,6 +205,7 @@ export default function ParentDashboard() {
           yuzune: g.yuzune,
           davranis: g.davranis,
           hadis: g.hadis,
+          grades_data: g.grades_data || {},
           attendance_status: null
         };
       });
@@ -200,6 +220,7 @@ export default function ParentDashboard() {
             yuzune: null,
             davranis: null,
             hadis: null,
+            grades_data: {},
             attendance_status: a.status
           };
         }
@@ -381,8 +402,19 @@ export default function ParentDashboard() {
     );
   }
 
+  const activeCols = selectedChild?.columns_config || DEFAULT_COLUMNS;
+  const numericCols = activeCols.filter((col: any) => col.type === 'number');
+  const maxScore = numericCols.reduce((sum: number, col: any) => sum + (col.max || 10), 0) || 30;
+
   const chartData = history
-    .filter(item => item.ezber !== null || item.yuzune !== null || item.davranis !== null)
+    .filter(item => {
+      return activeCols.some((col: any) => {
+        const val = item.grades_data?.[col.key] !== undefined
+          ? item.grades_data[col.key]
+          : (item as any)[col.key];
+        return val !== null && val !== undefined;
+      });
+    })
     .slice(0, 7)
     .reverse();
 
@@ -450,24 +482,33 @@ export default function ParentDashboard() {
               <Text style={styles.todayCardTitle}>Günlük Puanlar</Text>
               {todayGrades ? (
                 <View style={styles.todayGradesList}>
-                  <View style={styles.gradeItem}>
-                    <Text style={styles.gradeLabel}>Ezber:</Text>
-                    <Text style={styles.gradeValue}>{todayGrades.ezber ?? '-'}/10</Text>
-                  </View>
-                  <View style={styles.gradeItem}>
-                    <Text style={styles.gradeLabel}>Yüzüne:</Text>
-                    <Text style={styles.gradeValue}>{todayGrades.yuzune ?? '-'}/10</Text>
-                  </View>
-                  <View style={styles.gradeItem}>
-                    <Text style={styles.gradeLabel}>Davranış:</Text>
-                    <Text style={styles.gradeValue}>{todayGrades.davranis ?? '-'}/10</Text>
-                  </View>
-                  <View style={styles.gradeItem}>
-                    <Text style={styles.gradeLabel}>Hadis:</Text>
-                    <Text style={[styles.gradeValue, { fontWeight: 'bold', color: todayGrades.hadis === true ? '#16a34a' : todayGrades.hadis === false ? '#dc2626' : '#6b7280' }]}>
-                      {todayGrades.hadis === true ? '+' : todayGrades.hadis === false ? '−' : '·'}
-                    </Text>
-                  </View>
+                  {activeCols.map((col: any) => {
+                    const val = todayGrades.grades_data?.[col.key] !== undefined
+                      ? todayGrades.grades_data[col.key]
+                      : (todayGrades as any)[col.key];
+
+                    if (col.type === 'boolean') {
+                      return (
+                        <View key={col.key} style={styles.gradeItem}>
+                          <Text style={styles.gradeLabel}>{col.label}:</Text>
+                          <Text style={[styles.gradeValue, { 
+                            fontWeight: 'bold', 
+                            color: val === true ? '#16a34a' : val === false ? '#dc2626' : '#6b7280' 
+                          }]}>
+                            {val === true ? '+' : val === false ? '−' : '·'}
+                          </Text>
+                        </View>
+                      );
+                    }
+                    return (
+                      <View key={col.key} style={styles.gradeItem}>
+                        <Text style={styles.gradeLabel}>{col.label}:</Text>
+                        <Text style={styles.gradeValue}>
+                          {val !== null && val !== undefined ? `${val}/${col.max || 10}` : '-'}
+                        </Text>
+                      </View>
+                    );
+                  })}
                 </View>
               ) : (
                 <Text style={styles.noDataText}>Henüz Puan Girilmedi</Text>
@@ -488,11 +529,15 @@ export default function ParentDashboard() {
           {/* Gelişim Grafiği (Son 7 Gün) */}
           {chartData.length > 0 && (
             <View style={styles.chartCard}>
-              <Text style={styles.chartCardTitle}>Gelişim Trendi (Ezber + Yüzüne + Sınıf içi)</Text>
+              <Text style={styles.chartCardTitle}>Gelişim Trendi ({numericCols.map((c: any) => c.label).join(' + ')})</Text>
               <View style={styles.chartContainer}>
                 {chartData.map((item) => {
-                  const totalScore = (item.ezber || 0) + (item.yuzune || 0) + (item.davranis || 0);
-                  const maxScore = 30;
+                  const totalScore = numericCols.reduce((sum: number, col: any) => {
+                    const val = item.grades_data?.[col.key] !== undefined
+                      ? item.grades_data[col.key]
+                      : (item as any)[col.key];
+                    return sum + (typeof val === 'number' ? val : 0);
+                  }, 0);
                   const barHeight = totalScore > 0 ? (totalScore / maxScore) * 110 : 4; // max height 110px
                   return (
                     <View key={item.date} style={styles.chartBarWrapper}>
@@ -507,7 +552,7 @@ export default function ParentDashboard() {
               </View>
               <View style={styles.chartLegend}>
                 <View style={[styles.legendDot, { backgroundColor: '#2563eb' }]} />
-                <Text style={styles.legendText}>Günlük Toplam Başarı Puanı (Maks: 30)</Text>
+                <Text style={styles.legendText}>Günlük Toplam Başarı Puanı (Maks: {maxScore})</Text>
               </View>
             </View>
           )}
@@ -580,12 +625,24 @@ export default function ParentDashboard() {
             )}
           </View>
           <View style={styles.historyGrades}>
-            <Text style={styles.historyGradeText}>Ezber: {item.ezber ?? '-'}</Text>
-            <Text style={styles.historyGradeText}>Yüzüne: {item.yuzune ?? '-'}</Text>
-            <Text style={styles.historyGradeText}>Sınıf: {item.davranis ?? '-'}</Text>
-            <Text style={[styles.historyGradeText, { fontWeight: 'bold' }]}>
-              Hadis: {item.hadis === true ? '+' : item.hadis === false ? '−' : '·'}
-            </Text>
+            {activeCols.map((col: any) => {
+              const val = item.grades_data?.[col.key] !== undefined
+                ? item.grades_data[col.key]
+                : (item as any)[col.key];
+
+              if (col.type === 'boolean') {
+                return (
+                  <Text key={col.key} style={[styles.historyGradeText, { fontWeight: 'bold' }]}>
+                    {col.label}: {val === true ? '+' : val === false ? '−' : '·'}
+                  </Text>
+                );
+              }
+              return (
+                <Text key={col.key} style={styles.historyGradeText}>
+                  {col.label}: {val !== null && val !== undefined ? val : '-'}
+                </Text>
+              );
+            })}
           </View>
         </View>
       )}
@@ -654,6 +711,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     fontSize: 15,
     backgroundColor: '#f9fafb',
+    color: '#000000',
   },
   btnPrimary: {
     backgroundColor: '#2563eb',

@@ -56,7 +56,7 @@ export default function LoginScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <View style={styles.card}>
-        <Text style={styles.title}>İmam Ders</Text>
+        <Text style={styles.title}>DersTakip</Text>
         <Text style={styles.subtitle}>Puanlama & Yoklama Uygulaması</Text>
         
         {isSignUp && (
@@ -172,6 +172,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     fontSize: 16,
     backgroundColor: '#f9fafb',
+    color: '#000000',
   },
   button: {
     backgroundColor: '#2563eb',

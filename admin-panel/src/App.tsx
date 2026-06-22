@@ -161,7 +161,20 @@ export default function App() {
         setAuthError('Kullanıcı profili alınamadı.');
         await supabase.auth.signOut();
       } else {
-        setUserProfile(data as Profile);
+        const profile = data as Profile;
+        if (profile.role === 'school_admin') {
+          const { data: adminSchools } = await supabase
+            .from('school_admins')
+            .select('school_id, schools(id, name)')
+            .eq('user_id', uid);
+          if (adminSchools) {
+            profile.assigned_schools = adminSchools.map((as: any) => ({
+              id: as.schools?.id || as.school_id,
+              name: as.schools?.name || ''
+            }));
+          }
+        }
+        setUserProfile(profile);
       }
     } catch (e) {
       console.error(e);
@@ -172,7 +185,7 @@ export default function App() {
 
   // Fetch Dashboard Stats and Tab Data
   useEffect(() => {
-    if (userProfile && userProfile.role === 'super_admin') {
+    if (userProfile && (userProfile.role === 'super_admin' || userProfile.role === 'school_admin')) {
       fetchData();
     }
   }, [userProfile, activeTab]);
@@ -657,8 +670,8 @@ export default function App() {
     return (
       <div className="login-page">
         <div className="login-card">
-          <div style={{ fontSize: '48px', textAlign: 'center', display: 'flex', justifyContent: 'center', marginBottom: '16px' }}>🕌</div>
-          <h1 className="login-title">İmam Ders</h1>
+          <div style={{ fontSize: '48px', textAlign: 'center', display: 'flex', justifyContent: 'center', marginBottom: '16px' }}>📚</div>
+          <h1 className="login-title">DersTakip</h1>
           <p className="login-subtitle">PC Yönetim Paneli Giriş</p>
           
           <form onSubmit={handleLogin}>
@@ -698,15 +711,15 @@ export default function App() {
           </form>
           
           <p style={{ fontSize: '11px', color: '#64748b', textAlign: 'center', marginTop: '24px', lineHeight: '1.5' }}>
-            Bu panele sadece Süper Admin rolüne sahip kullanıcılar giriş yapabilir.
+            Bu panele sadece Süper Admin ve Okul Müdürü rolündeki kullanıcılar giriş yapabilir.
           </p>
         </div>
       </div>
     );
   }
 
-  // Rendering Permission Denied Screen if role is not super_admin
-  if (userProfile.role !== 'super_admin') {
+  // Rendering Permission Denied Screen if role is not super_admin or school_admin
+  if (userProfile.role !== 'super_admin' && userProfile.role !== 'school_admin') {
     return (
       <div className="login-page">
         <div className="login-card" style={{ textAlign: 'center' }}>
@@ -714,7 +727,7 @@ export default function App() {
           <h1 className="login-title" style={{ color: 'var(--danger-color)' }}>Yetkisiz Erişim</h1>
           <p className="login-subtitle">Giriş yetkiniz bulunmamaktadır.</p>
           <p style={{ fontSize: '14px', color: '#475569', marginBottom: '24px' }}>
-            Bu yönetim paneline yalnızca Süper Admin kullanıcıları erişebilir. Profiliniz şu anda <strong>{userProfile.role}</strong> olarak tanımlıdır.
+            Bu yönetim paneline yalnızca Süper Admin veya Okul Müdürü kullanıcıları erişebilir. Profiliniz şu anda <strong>{userProfile.role}</strong> olarak tanımlıdır.
           </p>
           <button className="btn btn-secondary" onClick={handleLogout} style={{ width: '100%' }}>
             Çıkış Yap ve Geri Dön
@@ -729,7 +742,7 @@ export default function App() {
       {/* Sidebar Navigation */}
       <aside className="sidebar">
         <div className="sidebar-brand">
-          <span>🕌</span> İmam Ders
+          <span>📚</span> DersTakip
         </div>
         <nav className="sidebar-menu">
           <a className={`sidebar-item ${activeTab === 'dashboard' ? 'active' : ''}`} onClick={() => setActiveTab('dashboard')}>
@@ -780,11 +793,11 @@ export default function App() {
           </h2>
           <div className="user-profile">
             <div className="user-info">
-              <div className="user-name">{userProfile.full_name || 'Süper Admin'}</div>
-              <div className="user-role">Süper Yönetici</div>
+              <div className="user-name">{userProfile.full_name || (userProfile.role === 'super_admin' ? 'Süper Admin' : 'Okul Müdürü')}</div>
+              <div className="user-role">{userProfile.role === 'super_admin' ? 'Süper Yönetici' : 'Okul Müdürü'}</div>
             </div>
             <div style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', fontSize: '16px', color: '#475569' }}>
-              SA
+              {userProfile.role === 'super_admin' ? 'SA' : 'OM'}
             </div>
           </div>
         </header>
@@ -874,9 +887,11 @@ export default function App() {
                   {/* 1. LEVEL: SCHOOLS LIST */}
                   {!selectedSchoolId && (
                     <>
-                      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '20px' }}>
-                        <button className="btn btn-primary" onClick={() => setSchoolModal(true)}>+ Okul Ekle</button>
-                      </div>
+                      {userProfile.role === 'super_admin' && (
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '20px' }}>
+                          <button className="btn btn-primary" onClick={() => setSchoolModal(true)}>+ Okul Ekle</button>
+                        </div>
+                      )}
 
                       <div className="table-card">
                         <div className="table-container">
@@ -886,7 +901,7 @@ export default function App() {
                                 <th>Okul Adı</th>
                                 <th>Toplam Sınıf</th>
                                 <th>Aktif Öğretmen</th>
-                                <th style={{ textAlign: 'right' }}>İşlemler</th>
+                                {userProfile.role === 'super_admin' && <th style={{ textAlign: 'right' }}>İşlemler</th>}
                               </tr>
                             </thead>
                             <tbody>
@@ -897,9 +912,11 @@ export default function App() {
                                   </td>
                                   <td><span className="badge badge-info">{s.class_count} Sınıf</span></td>
                                   <td><span className="badge badge-success">{s.teacher_count} Öğretmen</span></td>
-                                  <td style={{ textAlign: 'right' }}>
-                                    <button className="btn btn-danger btn-sm" onClick={() => handleDeleteSchool(s.id, s.name)}>Sil</button>
-                                  </td>
+                                  {userProfile.role === 'super_admin' && (
+                                    <td style={{ textAlign: 'right' }}>
+                                      <button className="btn btn-danger btn-sm" onClick={() => handleDeleteSchool(s.id, s.name)}>Sil</button>
+                                    </td>
+                                  )}
                                 </tr>
                               ))}
                               {schools.length === 0 && (
@@ -1138,22 +1155,26 @@ export default function App() {
                                 </td>
                                 <td style={{ textAlign: 'right' }}>
                                   <div style={{ display: 'inline-flex', gap: '8px' }}>
-                                    <button className="btn btn-secondary btn-sm" title="Kimlik Bilgilerini Düzenle" onClick={() => {
-                                      setNewEmailInput(u.email || '');
-                                      setNewPasswordInput('');
-                                      setCredentialModal(u);
-                                    }}>👁️ Kimlik</button>
-                                    <button className="btn btn-secondary btn-sm" onClick={() => {
-                                      setSelectedRole(u.role);
-                                      setUserModal(u);
-                                    }}>Rol Değiştir</button>
-                                    {(u.role === 'teacher' || u.role === 'school_admin') && (
-                                      <button className="btn btn-primary btn-sm" onClick={() => {
-                                        setSelectedSchool(schools[0]?.id || '');
-                                        setAssignSchoolModal(u);
-                                      }}>Okul Ata</button>
+                                    {(userProfile.role === 'super_admin' || (u.role !== 'super_admin' && u.role !== 'school_admin')) && (
+                                      <>
+                                        <button className="btn btn-secondary btn-sm" title="Kimlik Bilgilerini Düzenle" onClick={() => {
+                                          setNewEmailInput(u.email || '');
+                                          setNewPasswordInput('');
+                                          setCredentialModal(u);
+                                        }}>👁️ Kimlik</button>
+                                        <button className="btn btn-secondary btn-sm" onClick={() => {
+                                          setSelectedRole(u.role);
+                                          setUserModal(u);
+                                        }}>Rol Değiştir</button>
+                                        {(u.role === 'teacher' || (u.role === 'school_admin' && userProfile.role === 'super_admin')) && (
+                                          <button className="btn btn-primary btn-sm" onClick={() => {
+                                            setSelectedSchool(schools[0]?.id || '');
+                                            setAssignSchoolModal(u);
+                                          }}>Okul Ata</button>
+                                        )}
+                                        <button className="btn btn-danger btn-sm" onClick={() => handleDeleteUser(u.id, u.full_name || '')}>Sil</button>
+                                      </>
                                     )}
-                                    <button className="btn btn-danger btn-sm" onClick={() => handleDeleteUser(u.id, u.full_name || '')}>Sil</button>
                                   </div>
                                 </td>
                               </tr>
@@ -1367,7 +1388,12 @@ export default function App() {
                     value={selectedRole}
                     onChange={e => setSelectedRole(e.target.value as UserRole)}
                   >
-                    {ROLES.map(r => (
+                    {ROLES.filter(r => {
+                      if (userProfile.role === 'school_admin') {
+                        return r.value === 'teacher' || r.value === 'parent';
+                      }
+                      return true;
+                    }).map(r => (
                       <option key={r.value} value={r.value}>{r.label}</option>
                     ))}
                   </select>
