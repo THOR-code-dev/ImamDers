@@ -54,14 +54,14 @@ export default function TeacherDashboard() {
     return (
         <View style={styles.container}>
             {loading && classes.length === 0 ? (
-                <ActivityIndicator size="large" color="#2563eb" style={{ marginTop: 20 }} />
+                <ActivityIndicator size="large" color="#4f46e5" style={{ marginTop: 20 }} />
             ) : (
                 <FlatList
                     data={classes}
                     keyExtractor={(item) => item.id}
                     renderItem={renderItem}
                     contentContainerStyle={styles.listContainer}
-                    refreshControl={<RefreshControl refreshing={loading} onRefresh={fetchClasses} />}
+                    refreshControl={<RefreshControl refreshing={loading} onRefresh={fetchClasses} tintColor="#4f46e5" colors={["#4f46e5"]} />}
                     ListEmptyComponent={
                         <Text style={styles.emptyText}>Henüz bir sınıf atanmamış.</Text>
                     }
@@ -72,24 +72,26 @@ export default function TeacherDashboard() {
 }
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#f3f4f6' },
+    container: { flex: 1, backgroundColor: '#f8fafc' },
     listContainer: { padding: 16 },
     card: {
         backgroundColor: 'white',
         padding: 20,
-        borderRadius: 12,
+        borderRadius: 16,
         marginBottom: 12,
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 5,
+        shadowColor: '#0f172a',
+        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: 0.03,
+        shadowRadius: 12,
         elevation: 2,
+        borderWidth: 1,
+        borderColor: '#e2e8f0',
     },
-    cardTitle: { fontSize: 18, fontWeight: '600', color: '#1f2937' },
-    schoolName: { fontSize: 13, color: '#6b7280', marginTop: 2 },
-    cardSubtitle: { fontSize: 14, color: '#3b82f6', fontWeight: '500' },
-    emptyText: { textAlign: 'center', marginTop: 40, color: '#6b7280', fontSize: 16 },
+    cardTitle: { fontSize: 17, fontWeight: '700', color: '#0f172a' },
+    schoolName: { fontSize: 13, color: '#64748b', marginTop: 4, fontWeight: '500' },
+    cardSubtitle: { fontSize: 13, color: '#4f46e5', fontWeight: '700' },
+    emptyText: { textAlign: 'center', marginTop: 40, color: '#64748b', fontSize: 15, fontWeight: '500' },
 });

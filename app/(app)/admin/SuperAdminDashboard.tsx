@@ -101,7 +101,7 @@ export default function SuperAdminDashboard() {
         if (role === 'super_admin') return { label: 'Süper Admin', color: '#7c3aed' };
         if (role === 'school_admin') return { label: 'Müdür', color: '#0891b2' };
         if (role === 'parent') return { label: 'Veli', color: '#ea580c' };
-        return { label: 'Öğretmen', color: '#059669' };
+        return { label: 'Hoca', color: '#059669' };
     };
 
     return (
@@ -139,7 +139,7 @@ export default function SuperAdminDashboard() {
                             >
                                 <View style={{ flex: 1 }}>
                                     <Text style={styles.cardTitle}>{school.name}</Text>
-                                    <Text style={styles.cardMeta}>{school.class_count} sınıf · {school.teacher_count} öğretmen</Text>
+                                    <Text style={styles.cardMeta}>{school.class_count} sınıf · {school.teacher_count} hoca</Text>
                                 </View>
                                 <View style={styles.cardActions}>
                                     <Text style={styles.arrowText}>Detay →</Text>

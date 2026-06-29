@@ -56,6 +56,9 @@ export default function LoginScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <View style={styles.card}>
+        <View style={styles.iconContainer}>
+          <Text style={styles.iconText}>📚</Text>
+        </View>
         <Text style={styles.title}>DersTakip</Text>
         <Text style={styles.subtitle}>Puanlama & Yoklama Uygulaması</Text>
         
@@ -67,6 +70,7 @@ export default function LoginScreen() {
               onChangeText={(text) => setFullName(text)}
               value={fullName}
               placeholder="Adınız Soyadınız"
+              placeholderTextColor="#94a3b8"
               autoCapitalize={'words'}
             />
           </View>
@@ -79,6 +83,7 @@ export default function LoginScreen() {
             onChangeText={(text) => setEmail(text)}
             value={email}
             placeholder="ornek@okul.com"
+            placeholderTextColor="#94a3b8"
             autoCapitalize={'none'}
             keyboardType="email-address"
           />
@@ -92,6 +97,7 @@ export default function LoginScreen() {
             value={password}
             secureTextEntry={true}
             placeholder="Parolanız"
+            placeholderTextColor="#94a3b8"
             autoCapitalize={'none'}
           />
         </View>
@@ -118,7 +124,7 @@ export default function LoginScreen() {
         </TouchableOpacity>
 
         <Text style={styles.bottomText}>
-          {isSignUp ? 'Kaydolan veliler öğrenci koduyla çocuklarını eşleştirebilir.' : 'Uygulamaya öğretmenler, müdürler ve veliler giriş yapabilir.'}
+          {isSignUp ? 'Kaydolan veliler talebe koduyla çocuklarını eşleştirebilir.' : 'Uygulamaya hocalar, müdürler ve veliler giriş yapabilir.'}
         </Text>
       </View>
     </KeyboardAvoidingView>
@@ -128,80 +134,102 @@ export default function LoginScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f3f4f6',
+    backgroundColor: '#f8fafc',
     justifyContent: 'center',
     padding: 20,
   },
   card: {
     backgroundColor: 'white',
-    padding: 24,
-    borderRadius: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 10,
-    elevation: 5,
+    padding: 28,
+    borderRadius: 24,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.05,
+    shadowRadius: 15,
+    elevation: 4,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  iconContainer: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: '#eff6ff',
+    justifyContent: 'center',
+    alignItems: 'center',
+    alignSelf: 'center',
+    marginBottom: 16,
+  },
+  iconText: {
+    fontSize: 32,
   },
   title: {
     fontSize: 28,
-    fontWeight: 'bold',
-    color: '#1f2937',
+    fontWeight: '800',
+    color: '#0f172a',
     textAlign: 'center',
   },
   subtitle: {
-    fontSize: 16,
-    color: '#6b7280',
+    fontSize: 14,
+    color: '#64748b',
     textAlign: 'center',
-    marginBottom: 30,
-    marginTop: 5,
+    marginBottom: 24,
+    marginTop: 4,
+    fontWeight: '500',
   },
   inputContainer: {
     marginBottom: 16,
   },
   label: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#374151',
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#475569',
     marginBottom: 6,
   },
   input: {
     borderWidth: 1,
-    borderColor: '#d1d5db',
-    borderRadius: 8,
+    borderColor: '#cbd5e1',
+    borderRadius: 12,
     paddingHorizontal: 16,
     paddingVertical: 12,
-    fontSize: 16,
-    backgroundColor: '#f9fafb',
-    color: '#000000',
+    fontSize: 15,
+    backgroundColor: '#ffffff',
+    color: '#0f172a',
   },
   button: {
-    backgroundColor: '#2563eb',
+    backgroundColor: '#4f46e5',
     paddingVertical: 14,
-    borderRadius: 8,
+    borderRadius: 12,
     alignItems: 'center',
     marginTop: 10,
+    shadowColor: '#4f46e5',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
+    elevation: 3,
   },
   buttonDisabled: {
-    backgroundColor: '#93c5fd',
+    backgroundColor: '#c7d2fe',
   },
   buttonText: {
     color: 'white',
-    fontSize: 16,
-    fontWeight: 'bold',
+    fontSize: 15,
+    fontWeight: '700',
   },
   toggleContainer: {
-    marginTop: 16,
+    marginTop: 18,
     alignItems: 'center',
   },
   toggleText: {
-    color: '#2563eb',
-    fontSize: 14,
-    fontWeight: '600',
+    color: '#4f46e5',
+    fontSize: 13,
+    fontWeight: '700',
   },
   bottomText: {
     textAlign: 'center',
-    marginTop: 20,
+    marginTop: 24,
     fontSize: 12,
-    color: '#9ca3af',
+    color: '#94a3b8',
+    lineHeight: 18,
   }
 });

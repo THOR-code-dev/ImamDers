@@ -321,9 +321,9 @@ BEGIN
 
         -- HTTP POST ile asenkron istek at (pg_net eklentisi aracılığıyla)
         PERFORM net.http_post(
-            url := 'https://exp.host/--/api/v2/push/send',
-            headers := '{"Content-Type": "application/json"}'::jsonb,
-            body := payload::text
+            url := 'https://exp.host/--/api/v2/push/send'::text,
+            body := payload,
+            headers := '{"Content-Type": "application/json"}'::jsonb
         );
     END LOOP;
 

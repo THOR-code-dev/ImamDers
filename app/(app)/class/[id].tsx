@@ -296,36 +296,14 @@ export default function ClassDetailScreen() {
       for (const link of parentLinks) {
         const student = students.find(s => s.id === link.student_id);
         const g = grades[link.student_id];
-        if (student && g) {
-          const hasAnyGrade = columnsConfig.some(col => {
-            const val = getGradeValue(link.student_id, col.key);
-            return val !== null && val !== undefined;
-          }) || (g.note && g.note.trim());
-
-          if (hasAnyGrade) {
-            let message = `Sayın Velimiz, Öğrencimiz ${student.name}'in bugünkü (${today}) ders puanları girildi: `;
-            const gradeTexts = columnsConfig.map(col => {
-              const val = getGradeValue(link.student_id, col.key);
-              let valStr = '-';
-              if (col.type === 'boolean') {
-                valStr = val === true ? 'Evet' : val === false ? 'Hayır' : '-';
-              } else if (val !== null && val !== undefined) {
-                valStr = val.toString();
-              }
-              return `${col.label}: ${valStr}`;
-            });
-            message += gradeTexts.join(', ') + '.';
-            if (g.note && g.note.trim()) {
-              message += ` Öğretmen Notu: "${g.note}"`;
-            }
-            notificationsToInsert.push({
-              parent_id: link.parent_id,
-              student_id: link.student_id,
-              title: 'Ders Durumu & Öğretmen Notu',
-              message: message,
-              is_read: false
-            });
-          }
+        if (student && g && g.note && g.note.trim()) {
+          notificationsToInsert.push({
+            parent_id: link.parent_id,
+            student_id: link.student_id,
+            title: 'Hoca Notu',
+            message: `${student.name} isimli talebemiz için hoca notu: "${g.note.trim()}"`,
+            is_read: false
+          });
         }
       }
 
@@ -359,7 +337,7 @@ export default function ClassDetailScreen() {
         const student = students.find(s => s.id === link.student_id);
         const status = currentAttMap[link.student_id];
         if (student && status) {
-          const message = `Sayın Velimiz, Öğrencimiz ${student.name}'in bugünkü (${today}) ders yoklama durumu: ${statusLabels[status]}.`;
+          const message = `Sayın Velimiz, Talebemiz ${student.name}'in bugünkü (${today}) ders yoklama durumu: ${statusLabels[status]}.`;
           notificationsToInsert.push({
             parent_id: link.parent_id,
             student_id: link.student_id,
@@ -439,7 +417,7 @@ export default function ClassDetailScreen() {
     setWizardVisible(false);
     Alert.alert(
       'Yoklama Tamamlandı',
-      'Tüm öğrencilerin yoklaması alındı. Kaydetmek ve velilere bildirim göndermek istiyor musunuz?',
+      'Tüm talebelerin yoklaması alındı. Kaydetmek ve velilere bildirim göndermek istiyor musunuz?',
       [
         { text: 'İptal', style: 'cancel' },
         { 
@@ -456,15 +434,15 @@ export default function ClassDetailScreen() {
     const studentNames = newStudentName.split('\n').map(n => n.trim()).filter(n => n.length > 0);
     if (studentNames.length === 0) { setAddingStudent(false); return; }
     const { error } = await supabase.from('students').insert(studentNames.map(name => ({ name, class_id: id })));
-    if (error) Alert.alert('Hata', 'Öğrenciler eklenemedi.');
+    if (error) Alert.alert('Hata', 'Talebeler eklenemedi.');
     else { setNewStudentName(''); setModalVisible(false); fetchClassData(true); }
     setAddingStudent(false);
   };
 
   const handleDeleteStudent = (studentId: string, name: string) => {
     Alert.alert(
-      'Öğrenciyi Sil',
-      `"${name}" isimli öğrenciyi ve tüm puan geçmişini silmek istediğinize emin misiniz?`,
+      'Talebeyi Sil',
+      `"${name}" isimli talebeyi ve tüm puan geçmişini silmek istediğinize emin misiniz?`,
       [
         { text: 'İptal', style: 'cancel' },
         {
@@ -473,9 +451,9 @@ export default function ClassDetailScreen() {
           onPress: async () => {
             const { error } = await supabase.from('students').delete().eq('id', studentId);
             if (error) {
-              Alert.alert('Hata', 'Öğrenci silinemedi: ' + error.message);
+              Alert.alert('Hata', 'Talebe silinemedi: ' + error.message);
             } else {
-              Alert.alert('Başarılı', 'Öğrenci silindi.');
+              Alert.alert('Başarılı', 'Talebe silindi.');
               fetchClassData(true);
             }
           }
@@ -581,14 +559,14 @@ export default function ClassDetailScreen() {
     return hasAny ? sum : null;
   };
 
-  if (loading) return <ActivityIndicator size="large" color="#2563eb" style={{ marginTop: 50 }} />;
+  if (loading) return <ActivityIndicator size="large" color="#4f46e5" style={{ marginTop: 50 }} />;
 
   return (
     <View style={styles.container}>
       {/* Header Buttons */}
       <View style={styles.headerButtons}>
         <TouchableOpacity style={styles.actionBtn} onPress={() => setModalVisible(true)}>
-          <Text style={styles.actionBtnText}>+ Öğrenci</Text>
+          <Text style={styles.actionBtnText}>+ Talebe</Text>
         </TouchableOpacity>
         
         <View style={styles.headerRightButtons}>
@@ -746,7 +724,7 @@ export default function ClassDetailScreen() {
                         <View style={styles.noteInputRow}>
                           <TextInput
                             style={styles.noteTextInput}
-                            placeholder="Öğrenci hakkında günlük not bırakın (veli görebilir)..."
+                            placeholder="Talebe hakkında günlük not bırakın (veli görebilir)..."
                             value={g?.note || ''}
                             onChangeText={v => handleNoteChange(student.id, v)}
                             multiline
@@ -831,7 +809,7 @@ export default function ClassDetailScreen() {
               <View style={{ alignItems: 'center', width: '100%' }}>
                 {/* İlerleme */}
                 <Text style={styles.wizardProgressText}>
-                  Öğrenci {wizardIndex + 1} / {students.length}
+                  Talebe {wizardIndex + 1} / {students.length}
                 </Text>
                 <View style={styles.progressBarBg}>
                   <View style={[styles.progressBarFill, { width: `${((wizardIndex + 1) / students.length) * 100}%` }]} />
@@ -841,7 +819,7 @@ export default function ClassDetailScreen() {
                 <View style={styles.wizardStudentCard}>
                   <Text style={styles.wizardStudentName}>{students[wizardIndex].name}</Text>
                   {students[wizardIndex].code && (
-                    <Text style={styles.wizardStudentCode}>Öğrenci Kodu: {students[wizardIndex].code}</Text>
+                    <Text style={styles.wizardStudentCode}>Talebe Kodu: {students[wizardIndex].code}</Text>
                   )}
                 </View>
 
@@ -898,7 +876,7 @@ export default function ClassDetailScreen() {
               </View>
             ) : (
               <View style={{ alignItems: 'center' }}>
-                <Text style={styles.emptyText}>Yoklama alınacak öğrenci bulunamadı.</Text>
+                <Text style={styles.emptyText}>Yoklama alınacak talebe bulunamadı.</Text>
                 <TouchableOpacity 
                   style={[styles.modalBtn, { backgroundColor: '#6b7280', marginTop: 20 }]} 
                   onPress={() => setWizardVisible(false)}
@@ -915,18 +893,19 @@ export default function ClassDetailScreen() {
       <Modal visible={modalVisible} transparent animationType="slide">
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Çoklu Öğrenci Ekle</Text>
+            <Text style={styles.modalTitle}>Çoklu Talebe Ekle</Text>
             <TextInput
               style={[styles.modalInput, styles.multilineInput]}
-              placeholder={'Her satıra bir öğrenci adı\nAhmet Yılmaz\nMehmet Demir'}
+              placeholder={'Her satıra bir talebe adı\nAhmet Yılmaz\nMehmet Demir'}
               value={newStudentName} onChangeText={setNewStudentName}
+              placeholderTextColor="#94a3b8"
               multiline numberOfLines={5} textAlignVertical="top" autoFocus
             />
             <View style={styles.modalButtons}>
               <TouchableOpacity style={[styles.modalBtn, { backgroundColor: '#ef4444' }]} onPress={() => setModalVisible(false)}>
                 <Text style={styles.modalBtnText}>İptal</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.modalBtn, { backgroundColor: '#2563eb' }]} onPress={handleAddStudent}>
+              <TouchableOpacity style={[styles.modalBtn, { backgroundColor: '#4f46e5' }]} onPress={handleAddStudent}>
                 {addingStudent ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.modalBtnText}>Ekle</Text>}
               </TouchableOpacity>
             </View>
@@ -1050,7 +1029,7 @@ export default function ClassDetailScreen() {
           <View style={[styles.modalContent, { maxHeight: '90%', padding: 16 }]}>
             <Text style={styles.modalTitle}>Haftalık Rapor</Text>
             {weeklyLoading ? (
-              <ActivityIndicator size="large" color="#2563eb" style={{ marginVertical: 30 }} />
+              <ActivityIndicator size="large" color="#4f46e5" style={{ marginVertical: 30 }} />
             ) : (
               <ScrollView horizontal>
                 <ScrollView>
@@ -1061,7 +1040,7 @@ export default function ClassDetailScreen() {
 
                     {/* Tablo başlığı */}
                     <View style={styles.weeklyHeaderRow}>
-                      <Text style={[styles.weeklyNameCell, styles.weeklyHeaderText]}>Öğrenci</Text>
+                      <Text style={[styles.weeklyNameCell, styles.weeklyHeaderText]}>Talebe</Text>
                       {weekDates.map(d => (
                         <View key={d} style={styles.weeklyDayGroup}>
                           <Text style={[styles.weeklyDayLabel, styles.weeklyHeaderText]}>{dayLabel(d)}</Text>
@@ -1142,13 +1121,18 @@ export default function ClassDetailScreen() {
 const COL = 36;
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#fff' },
+  container: { flex: 1, backgroundColor: '#f8fafc' },
   headerButtons: {
     flexDirection: 'row', justifyContent: 'space-between',
-    padding: 10, backgroundColor: '#f9fafb',
-    borderBottomWidth: 1, borderBottomColor: '#e5e7eb',
+    padding: 12, backgroundColor: '#ffffff',
+    borderBottomWidth: 1, borderBottomColor: '#f1f5f9',
     alignItems: 'center', flexWrap: 'wrap',
-    gap: 8
+    gap: 8,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.02,
+    shadowRadius: 10,
+    elevation: 2,
   },
   headerRightButtons: {
     flexDirection: 'row',
@@ -1159,100 +1143,143 @@ const styles = StyleSheet.create({
     flexShrink: 1
   },
   actionBtn: {
-    backgroundColor: '#7c3aed', paddingHorizontal: 12, paddingVertical: 9,
-    borderRadius: 8, justifyContent: 'center', alignItems: 'center',
+    backgroundColor: '#4f46e5', paddingHorizontal: 16, paddingVertical: 10,
+    borderRadius: 12, justifyContent: 'center', alignItems: 'center',
+    shadowColor: '#4f46e5', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.15, shadowRadius: 8,
+    elevation: 2,
   },
-  actionBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 13 },
+  actionBtnText: { color: '#fff', fontWeight: '700', fontSize: 13 },
   tabsContainer: {
     flexDirection: 'row',
-    backgroundColor: '#f3f4f6',
-    padding: 6,
+    backgroundColor: '#e2e8f0',
+    padding: 4,
     marginHorizontal: 16,
-    marginTop: 10,
-    borderRadius: 10,
+    marginTop: 14,
+    borderRadius: 14,
   },
   tabBtn: {
     flex: 1,
     paddingVertical: 10,
     alignItems: 'center',
-    borderRadius: 8,
+    borderRadius: 10,
   },
   tabBtnActive: {
     backgroundColor: '#fff',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
     elevation: 2,
   },
   tabBtnText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#6b7280',
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#64748b',
   },
   tabBtnTextActive: {
-    color: '#2563eb',
+    color: '#4f46e5',
   },
-  captureContainer: { backgroundColor: '#fff', padding: 20, minWidth: 400 },
+  captureContainer: { backgroundColor: '#f8fafc', padding: 20, minWidth: 400 },
   tableHeader: {
-    flexDirection: 'row', borderBottomWidth: 2, borderBottomColor: '#000',
-    paddingBottom: 8, marginBottom: 8, alignItems: 'flex-end',
+    flexDirection: 'row', borderBottomWidth: 2, borderBottomColor: '#0f172a',
+    paddingBottom: 10, marginBottom: 12, alignItems: 'flex-end',
   },
-  headerCell: { fontSize: 15, fontWeight: 'bold', color: '#1f2937' },
+  headerCell: { fontSize: 15, fontWeight: '800', color: '#0f172a' },
   headerScores: { flexDirection: 'row' },
-  headerScoreText: { width: 60, textAlign: 'center', fontSize: 13, fontWeight: 'bold' },
-  tableRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
-  tableRowNoBorder: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8 },
-  noteIndicator: {
-    backgroundColor: '#f3f4f6',
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 4,
+  headerScoreText: { width: 60, textAlign: 'center', fontSize: 12, fontWeight: '800', color: '#475569' },
+  tableRow: { 
+    flexDirection: 'row', 
+    alignItems: 'center', 
+    paddingVertical: 12, 
+    borderBottomWidth: 1, 
+    borderBottomColor: '#f1f5f9',
+    backgroundColor: '#fff',
+    paddingHorizontal: 8,
+    borderRadius: 12,
+    marginBottom: 6,
     borderWidth: 1,
-    borderColor: '#e5e7eb',
+    borderColor: '#f1f5f9',
+  },
+  tableRowNoBorder: { 
+    flexDirection: 'row', 
+    alignItems: 'center', 
+    paddingVertical: 12,
+    backgroundColor: '#fff',
+    paddingHorizontal: 8,
+    borderRadius: 12,
+    marginBottom: 6,
+    borderWidth: 1,
+    borderColor: '#f1f5f9',
+  },
+  noteIndicator: {
+    backgroundColor: '#f1f5f9',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
     marginLeft: 8,
   },
   noteIndicatorActive: {
-    backgroundColor: '#dbeafe',
-    borderColor: '#3b82f6',
+    backgroundColor: '#eef2ff',
+    borderColor: '#818cf8',
   },
   noteIndicatorText: {
     fontSize: 10,
-    color: '#6b7280',
-    fontWeight: '600',
+    color: '#64748b',
+    fontWeight: '700',
   },
   noteIndicatorTextActive: {
-    color: '#2563eb',
+    color: '#4f46e5',
   },
   noteInputRow: {
     paddingHorizontal: 12,
-    paddingBottom: 10,
-    paddingTop: 2,
+    paddingBottom: 12,
+    paddingTop: 4,
     backgroundColor: '#f8fafc',
+    borderBottomLeftRadius: 12,
+    borderBottomRightRadius: 12,
+    marginTop: -6,
+    marginBottom: 6,
+    borderWidth: 1,
+    borderColor: '#f1f5f9',
+    borderTopWidth: 0,
   },
   noteTextInput: {
     borderWidth: 1,
     borderColor: '#cbd5e1',
-    borderRadius: 6,
-    padding: 8,
+    borderRadius: 10,
+    padding: 10,
     fontSize: 13,
     backgroundColor: '#fff',
-    color: '#1e293b',
-    minHeight: 44,
+    color: '#0f172a',
+    minHeight: 50,
     textAlignVertical: 'top',
   },
-  cellText: { fontSize: 15, color: '#111827' },
+  cellText: { fontSize: 14, color: '#0f172a', fontWeight: '600' },
   inputGroup: { flexDirection: 'row' },
-  gradeInput: { width: 60, height: 38, textAlign: 'center', fontSize: 15, fontWeight: 'bold', color: '#111827', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 8, marginRight: 4, backgroundColor: '#f9fafb' },
-  hadisBtn: {
-    width: 50, height: 38, justifyContent: 'center', alignItems: 'center',
-    borderRadius: 8, backgroundColor: '#f3f4f6', borderWidth: 1, borderColor: '#d1d5db',
+  gradeInput: { 
+    width: 60, 
+    height: 40, 
+    textAlign: 'center', 
+    fontSize: 15, 
+    fontWeight: '800', 
+    color: '#0f172a', 
+    borderWidth: 1, 
+    borderColor: '#cbd5e1', 
+    borderRadius: 10, 
+    marginRight: 4, 
+    backgroundColor: '#ffffff' 
   },
-  hadisBtnPlus: { backgroundColor: '#dcfce7', borderColor: '#22c55e' },
-  hadisBtnMinus: { backgroundColor: '#fee2e2', borderColor: '#ef4444' },
-  hadisBtnText: { fontSize: 20, fontWeight: 'bold', color: '#9ca3af' },
-  hadisBtnTextPlus: { color: '#16a34a' },
-  hadisBtnTextMinus: { color: '#ef4444' },
+  hadisBtn: {
+    width: 50, height: 40, justifyContent: 'center', alignItems: 'center',
+    borderRadius: 10, backgroundColor: '#f8fafc', borderWidth: 1, borderColor: '#cbd5e1',
+  },
+  hadisBtnPlus: { backgroundColor: '#ecfdf5', borderColor: '#10b981' },
+  hadisBtnMinus: { backgroundColor: '#fff1f2', borderColor: '#f43f5e' },
+  hadisBtnText: { fontSize: 18, fontWeight: '700', color: '#94a3b8' },
+  hadisBtnTextPlus: { color: '#059669' },
+  hadisBtnTextMinus: { color: '#e11d48' },
 
   // Yoklama stilleri
   attendanceGroup: {
@@ -1261,120 +1288,125 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   attBtn: {
-    paddingHorizontal: 8,
+    paddingHorizontal: 6,
     paddingVertical: 8,
-    borderRadius: 6,
+    borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#e5e7eb',
-    backgroundColor: '#f9fafb',
+    borderColor: '#e2e8f0',
+    backgroundColor: '#ffffff',
     width: 52,
     alignItems: 'center',
   },
-  attBtnPresent: { backgroundColor: '#dcfce7', borderColor: '#22c55e' },
-  attBtnAbsent: { backgroundColor: '#fee2e2', borderColor: '#ef4444' },
-  attBtnLate: { backgroundColor: '#fef9c3', borderColor: '#eab308' },
-  attBtnExcused: { backgroundColor: '#f3f4f6', borderColor: '#9ca3af' },
-  attBtnText: { fontSize: 11, fontWeight: '600', color: '#4b5563' },
-  attBtnTextActive: { color: '#1f2937', fontWeight: 'bold' },
+  attBtnPresent: { backgroundColor: '#ecfdf5', borderColor: '#10b981' },
+  attBtnAbsent: { backgroundColor: '#fff1f2', borderColor: '#f43f5e' },
+  attBtnLate: { backgroundColor: '#fffbeb', borderColor: '#f59e0b' },
+  attBtnExcused: { backgroundColor: '#f1f5f9', borderColor: '#cbd5e1' },
+  attBtnText: { fontSize: 11, fontWeight: '700', color: '#64748b' },
+  attBtnTextActive: { color: '#0f172a', fontWeight: '800' },
 
   // Weekly
-  weeklyCapture: { backgroundColor: '#fff', padding: 16 },
-  weeklyTitle: { fontSize: 15, fontWeight: 'bold', textAlign: 'center', marginBottom: 10, color: '#1f2937' },
+  weeklyCapture: { backgroundColor: '#ffffff', padding: 20, borderRadius: 16 },
+  weeklyTitle: { fontSize: 15, fontWeight: '800', textAlign: 'center', marginBottom: 12, color: '#0f172a' },
   weeklyHeaderRow: {
     flexDirection: 'row', alignItems: 'flex-end',
-    borderBottomWidth: 2, borderBottomColor: '#1f2937', paddingBottom: 4, marginBottom: 2,
+    borderBottomWidth: 2, borderBottomColor: '#0f172a', paddingBottom: 6, marginBottom: 4,
   },
-  weeklyRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 3, borderBottomWidth: 1, borderBottomColor: '#e5e7eb' },
-  weeklyNameCell: { width: 120, fontSize: 12, color: '#1f2937', paddingRight: 4 },
-  weeklyHeaderText: { fontWeight: 'bold', fontSize: 11 },
+  weeklyRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
+  weeklyNameCell: { width: 120, fontSize: 12, color: '#0f172a', fontWeight: '700', paddingRight: 4 },
+  weeklyHeaderText: { fontWeight: '800', fontSize: 11 },
   weeklyDayGroup: { alignItems: 'center' },
-  weeklyDayLabel: { textAlign: 'center', fontSize: 11, color: '#374151', marginBottom: 2 },
+  weeklyDayLabel: { textAlign: 'center', fontSize: 11, color: '#475569', marginBottom: 4, fontWeight: '700' },
   weeklySubHeader: { flexDirection: 'row' },
-  weeklySubText: { width: COL, textAlign: 'center', fontSize: 10, fontWeight: '600', color: '#6b7280' },
-  weeklyCell: { width: COL, textAlign: 'center', fontSize: 12, color: '#374151' },
-  weeklyTotalCell: { width: 44, textAlign: 'center', fontSize: 12, color: '#7c3aed' },
+  weeklySubText: { width: COL, textAlign: 'center', fontSize: 10, fontWeight: '700', color: '#64748b' },
+  weeklyCell: { width: COL, textAlign: 'center', fontSize: 11, color: '#334155', fontWeight: '600' },
+  weeklyTotalCell: { width: 44, textAlign: 'center', fontSize: 12, color: '#4f46e5', fontWeight: '800' },
 
   // Modals
   modalOverlay: {
-    flex: 1, backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'center', alignItems: 'center', padding: 16,
+    flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.4)',
+    justifyContent: 'center', alignItems: 'center', padding: 20,
   },
   modalContent: {
-    backgroundColor: '#fff', width: '100%', borderRadius: 12, padding: 24,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 5,
+    backgroundColor: '#ffffff', width: '100%', borderRadius: 24, padding: 28,
+    shadowColor: '#0f172a', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.1, shadowRadius: 20, elevation: 8,
+    borderWidth: 1, borderColor: '#e2e8f0',
   },
-  modalTitle: { fontSize: 18, fontWeight: 'bold', marginBottom: 14, textAlign: 'center' },
-  modalInput: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, padding: 12, fontSize: 15, marginBottom: 16, color: '#1e293b' },
+  modalTitle: { fontSize: 18, fontWeight: '800', marginBottom: 16, textAlign: 'center', color: '#0f172a' },
+  modalInput: { borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 12, padding: 14, fontSize: 15, marginBottom: 16, color: '#0f172a', backgroundColor: '#ffffff' },
   multilineInput: { height: 120 },
   modalButtons: { flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
-  modalBtn: { flex: 1, paddingVertical: 12, borderRadius: 8, marginHorizontal: 2, alignItems: 'center' },
-  modalBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 14 },
-  emptyText: { fontSize: 15, color: '#6b7280', textAlign: 'center' },
+  modalBtn: { flex: 1, paddingVertical: 14, borderRadius: 12, marginHorizontal: 2, alignItems: 'center', justifyContent: 'center' },
+  modalBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
+  emptyText: { fontSize: 14, color: '#64748b', textAlign: 'center', fontWeight: '500' },
 
   // Yoklama Sihirbazı (Wizard) Stilleri
   wizardOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.75)',
+    backgroundColor: 'rgba(15, 23, 42, 0.6)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 24,
   },
   wizardContent: {
-    backgroundColor: '#fff',
+    backgroundColor: '#ffffff',
     width: '100%',
-    borderRadius: 20,
-    padding: 24,
+    borderRadius: 24,
+    padding: 28,
     alignItems: 'center',
-    shadowColor: '#000',
+    shadowColor: '#0f172a',
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.1,
     shadowRadius: 20,
-    elevation: 10,
+    elevation: 8,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
   },
   wizardProgressText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#6b7280',
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#64748b',
     marginBottom: 8,
   },
   progressBarBg: {
     width: '100%',
-    height: 6,
-    backgroundColor: '#f3f4f6',
-    borderRadius: 3,
+    height: 8,
+    backgroundColor: '#f1f5f9',
+    borderRadius: 4,
     marginBottom: 24,
     overflow: 'hidden',
   },
   progressBarFill: {
     height: '100%',
-    backgroundColor: '#2563eb',
-    borderRadius: 3,
+    backgroundColor: '#4f46e5',
+    borderRadius: 4,
   },
   wizardStudentCard: {
     width: '100%',
     padding: 24,
     backgroundColor: '#f8fafc',
-    borderRadius: 16,
+    borderRadius: 20,
     alignItems: 'center',
     marginBottom: 24,
     borderWidth: 1,
     borderColor: '#e2e8f0',
   },
   wizardStudentName: {
-    fontSize: 24,
+    fontSize: 22,
     fontWeight: '800',
-    color: '#1e293b',
+    color: '#0f172a',
     textAlign: 'center',
   },
   wizardStudentCode: {
-    fontSize: 13,
-    color: '#64748b',
-    marginTop: 8,
-    fontWeight: '600',
-    backgroundColor: '#e2e8f0',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
+    fontSize: 12,
+    color: '#4f46e5',
+    marginTop: 10,
+    fontWeight: '700',
+    backgroundColor: '#eef2ff',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#c7d2fe',
   },
   wizardButtonsRow: {
     flexDirection: 'row',
@@ -1402,16 +1434,16 @@ const styles = StyleSheet.create({
     backgroundColor: '#ef4444',
   },
   wizardBtnPresent: {
-    backgroundColor: '#22c55e',
+    backgroundColor: '#10b981',
   },
   wizardBtnTextBack: {
     color: '#475569',
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
   },
   wizardBtnTextWhite: {
     color: '#fff',
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
   },
   wizardCancelBtn: {
@@ -1421,21 +1453,21 @@ const styles = StyleSheet.create({
   wizardCancelBtnText: {
     color: '#94a3b8',
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   
   // Columns Modal
-  columnsSectionTitle: { fontSize: 14, fontWeight: 'bold', color: '#374151', marginTop: 12, marginBottom: 8 },
+  columnsSectionTitle: { fontSize: 13, fontWeight: '800', color: '#475569', marginTop: 12, marginBottom: 8 },
   templateBtnRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
-  templateBtn: { flex: 1, backgroundColor: '#f3f4f6', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 6, alignItems: 'center', borderWidth: 1, borderColor: '#d1d5db' },
-  templateBtnActive: { backgroundColor: '#dbeafe', borderColor: '#3b82f6' },
-  templateBtnText: { fontSize: 12, fontWeight: 'bold', color: '#4b5563' },
-  templateBtnTextActive: { color: '#2563eb' },
-  columnEditRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
-  columnEditText: { fontSize: 13, color: '#1f2937', fontWeight: '500' },
-  columnEditRemove: { color: '#ef4444', fontWeight: 'bold', padding: 4 },
-  addColumnRow: { flexDirection: 'row', gap: 6, alignItems: 'center', marginTop: 12, backgroundColor: '#f9fafb', padding: 8, borderRadius: 6, borderWidth: 1, borderColor: '#e5e7eb' },
-  addColumnInput: { flex: 2, borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 6, paddingVertical: 6, paddingHorizontal: 8, fontSize: 12, backgroundColor: '#fff', color: '#000' },
-  addColumnBtn: { backgroundColor: '#7c3aed', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 6, justifyContent: 'center', alignItems: 'center' },
-  addColumnBtnText: { color: '#fff', fontSize: 12, fontWeight: 'bold' }
+  templateBtn: { flex: 1, backgroundColor: '#f8fafc', paddingVertical: 10, paddingHorizontal: 12, borderRadius: 10, alignItems: 'center', borderWidth: 1, borderColor: '#cbd5e1' },
+  templateBtnActive: { backgroundColor: '#eef2ff', borderColor: '#818cf8' },
+  templateBtnText: { fontSize: 12, fontWeight: '700', color: '#64748b' },
+  templateBtnTextActive: { color: '#4f46e5' },
+  columnEditRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
+  columnEditText: { fontSize: 13, color: '#0f172a', fontWeight: '600' },
+  columnEditRemove: { color: '#ef4444', fontWeight: '800', padding: 4 },
+  addColumnRow: { flexDirection: 'row', gap: 6, alignItems: 'center', marginTop: 12, backgroundColor: '#f8fafc', padding: 10, borderRadius: 10, borderWidth: 1, borderColor: '#cbd5e1' },
+  addColumnInput: { flex: 2, borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, paddingVertical: 6, paddingHorizontal: 8, fontSize: 12, backgroundColor: '#ffffff', color: '#0f172a' },
+  addColumnBtn: { backgroundColor: '#4f46e5', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, justifyContent: 'center', alignItems: 'center' },
+  addColumnBtnText: { color: '#fff', fontSize: 12, fontWeight: '700' }
 });

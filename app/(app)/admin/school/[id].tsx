@@ -157,7 +157,7 @@ export default function SchoolDetailScreen() {
         setSaving(false);
         // 23505 = unique violation, zaten atanmış demek, hata sayma
         if (error && error.code !== '23505') {
-            Alert.alert('Hata', 'Öğretmen atanamadı: ' + error.message);
+            Alert.alert('Hata', 'Hoca atanamadı: ' + error.message);
             return;
         }
         setTeacherModal(false);
@@ -165,7 +165,7 @@ export default function SchoolDetailScreen() {
     };
 
     const removeTeacher = (userId: string, name: string | null) => {
-        Alert.alert('Öğretmeni Çıkar', `"${name ?? 'Bu öğretmen'}" okul atamasını kaldırmak istiyor musunuz?`, [
+        Alert.alert('Hocayı Çıkar', `"${name ?? 'Bu hoca'}" okul atamasını kaldırmak istiyor musunuz?`, [
             { text: 'İptal', style: 'cancel' },
             {
                 text: 'Kaldır', style: 'destructive', onPress: async () => {
@@ -228,7 +228,7 @@ export default function SchoolDetailScreen() {
                     <Text style={[styles.tabText, activeTab === 'classes' && styles.tabTextActive]}>Sınıflar ({classes.length})</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={[styles.tab, activeTab === 'teachers' && styles.tabActive]} onPress={() => setActiveTab('teachers')}>
-                    <Text style={[styles.tabText, activeTab === 'teachers' && styles.tabTextActive]}>Öğretmenler ({teachers.length})</Text>
+                    <Text style={[styles.tabText, activeTab === 'teachers' && styles.tabTextActive]}>Hocalar ({teachers.length})</Text>
                 </TouchableOpacity>
             </View>
 
@@ -242,7 +242,7 @@ export default function SchoolDetailScreen() {
                             <TouchableOpacity key={c.id} style={styles.card} onPress={() => router.push(`/(app)/class/${c.id}`)}>
                                 <View style={{ flex: 1 }}>
                                     <Text style={styles.cardTitle}>{c.name}</Text>
-                                    <Text style={styles.cardMeta}>{c.student_count} öğrenci</Text>
+                                    <Text style={styles.cardMeta}>{c.student_count} talebe</Text>
                                 </View>
                                 <View style={styles.cardActions}>
                                     <Text style={styles.arrowText}>Detay →</Text>
@@ -259,7 +259,7 @@ export default function SchoolDetailScreen() {
                 {activeTab === 'teachers' && (
                     <>
                         <TouchableOpacity style={styles.addBtn} onPress={openTeacherModal}>
-                            <Text style={styles.addBtnText}>+ Öğretmen Ata</Text>
+                            <Text style={styles.addBtnText}>+ Hoca Ata</Text>
                         </TouchableOpacity>
                         {teachers.map((t) => (
                             <View key={t.id} style={styles.card}>
@@ -288,7 +288,7 @@ export default function SchoolDetailScreen() {
                                 </View>
                             </View>
                         ))}
-                        {teachers.length === 0 && !loading && <Text style={styles.emptyText}>Henüz öğretmen atanmamış.</Text>}
+                        {teachers.length === 0 && !loading && <Text style={styles.emptyText}>Henüz hoca atanmamış.</Text>}
                     </>
                 )}
             </ScrollView>
@@ -309,7 +309,7 @@ export default function SchoolDetailScreen() {
                             <TouchableOpacity style={[styles.modalBtn, { backgroundColor: '#ef4444' }]} onPress={() => setClassModal(false)}>
                                 <Text style={styles.modalBtnText}>İptal</Text>
                             </TouchableOpacity>
-                            <TouchableOpacity style={[styles.modalBtn, { backgroundColor: '#2563eb' }]} onPress={addClass}>
+                            <TouchableOpacity style={[styles.modalBtn, { backgroundColor: '#4f46e5' }]} onPress={addClass}>
                                 {saving ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.modalBtnText}>Ekle</Text>}
                             </TouchableOpacity>
                         </View>
@@ -321,10 +321,10 @@ export default function SchoolDetailScreen() {
             <Modal visible={teacherModal} transparent animationType="slide">
                 <View style={styles.modalOverlay}>
                     <View style={[styles.modalContent, { maxHeight: '70%' }]}>
-                        <Text style={styles.modalTitle}>Öğretmen Seç</Text>
+                        <Text style={styles.modalTitle}>Hoca Seç</Text>
                         <ScrollView style={{ maxHeight: 300 }}>
                             {allUsers.length === 0 && (
-                                <Text style={styles.emptyText}>Öğretmen rolünde kullanıcı bulunamadı.</Text>
+                                <Text style={styles.emptyText}>Hoca rolünde kullanıcı bulunamadı.</Text>
                             )}
                             {allUsers.map((u) => (
                                 <TouchableOpacity
@@ -343,7 +343,7 @@ export default function SchoolDetailScreen() {
                                 <Text style={styles.modalBtnText}>İptal</Text>
                             </TouchableOpacity>
                             <TouchableOpacity
-                                style={[styles.modalBtn, { backgroundColor: selectedUser ? '#2563eb' : '#93c5fd' }]}
+                                style={[styles.modalBtn, { backgroundColor: selectedUser ? '#4f46e5' : '#c7d2fe' }]}
                                 onPress={assignTeacher}
                                 disabled={!selectedUser}
                             >
@@ -358,7 +358,7 @@ export default function SchoolDetailScreen() {
             <Modal visible={assignClassModal} transparent animationType="slide">
                 <View style={styles.modalOverlay}>
                     <View style={[styles.modalContent, { maxHeight: '70%' }]}>
-                        <Text style={styles.modalTitle}>{selectedTeacher?.full_name ?? 'Öğretmen'} - Sınıf Ata</Text>
+                        <Text style={styles.modalTitle}>{selectedTeacher?.full_name ?? 'Hoca'} - Sınıf Ata</Text>
                         <ScrollView style={{ maxHeight: 300 }}>
                             {classes.length === 0 && (
                                 <Text style={styles.emptyText}>Önce sınıf ekleyin.</Text>
@@ -378,7 +378,7 @@ export default function SchoolDetailScreen() {
                                 <Text style={styles.modalBtnText}>İptal</Text>
                             </TouchableOpacity>
                             <TouchableOpacity
-                                style={[styles.modalBtn, { backgroundColor: selectedClass ? '#2563eb' : '#93c5fd' }]}
+                                style={[styles.modalBtn, { backgroundColor: selectedClass ? '#4f46e5' : '#c7d2fe' }]}
                                 onPress={assignClassToTeacher}
                                 disabled={!selectedClass}
                             >

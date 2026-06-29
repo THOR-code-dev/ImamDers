@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from './lib/supabase';
+import ParentDashboardWeb from './components/ParentDashboardWeb';
 
 // Types
 type UserRole = 'super_admin' | 'school_admin' | 'teacher' | 'parent';
@@ -711,10 +712,17 @@ export default function App() {
           </form>
           
           <p style={{ fontSize: '11px', color: '#64748b', textAlign: 'center', marginTop: '24px', lineHeight: '1.5' }}>
-            Bu panele sadece Süper Admin ve Okul Müdürü rolündeki kullanıcılar giriş yapabilir.
+            Bu panele Süper Admin, Okul Müdürü ve Veliler giriş yapabilir.
           </p>
         </div>
       </div>
+    );
+  }
+
+  // Rendering Veli Paneli if role is parent
+  if (userProfile.role === 'parent') {
+    return (
+      <ParentDashboardWeb userProfile={userProfile} onLogout={handleLogout} />
     );
   }
 

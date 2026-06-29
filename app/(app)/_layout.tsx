@@ -31,7 +31,7 @@ export default function AppLayout() {
           ),
         }}
       />
-      <Stack.Screen name="class/[id]" options={{ title: 'Öğrenciler', headerBackTitle: 'Geri' }} />
+      <Stack.Screen name="class/[id]" options={{ title: 'Talebeler', headerBackTitle: 'Geri' }} />
       <Stack.Screen name="admin/school/[id]" options={{ title: 'Okul Detayı', headerBackTitle: 'Geri' }} />
       <Stack.Screen name="admin/users" options={{ title: 'Kullanıcılar', headerBackTitle: 'Geri' }} />
     </Stack>

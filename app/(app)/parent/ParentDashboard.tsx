@@ -173,7 +173,13 @@ export default function ParentDashboard() {
         .eq('student_id', childId)
         .order('created_at', { ascending: false });
 
-      setNotifications(notifData || []);
+      setNotifications((notifData || []).filter(
+        (n: any) =>
+          n.title === 'Hoca Notu' ||
+          n.title === 'Hoca Notu (Eski Not)' ||
+          n.title === 'Öğretmen Notu' ||
+          n.title === 'Ders Durumu & Öğretmen Notu'
+      ));
 
       // Bildirimleri okundu olarak işaretle
       if (notifData && notifData.some(n => !n.is_read)) {
@@ -318,7 +324,7 @@ export default function ParentDashboard() {
       if (rpcError) {
         Alert.alert('Eşleştirme Başarısız', 'Hata: ' + rpcError.message);
       } else {
-        Alert.alert('Başarılı', `${studentName} isimli öğrenci hesabınıza başarıyla eklendi.`);
+        Alert.alert('Başarılı', `${studentName} isimli talebe hesabınıza başarıyla eklendi.`);
         setStudentCode('');
         setParentPhone('');
         fetchChildren(true);
@@ -331,13 +337,13 @@ export default function ParentDashboard() {
   };
 
   const formatAttendanceStatus = (status: string | null) => {
-    if (!status) return { text: 'Belirsiz', color: '#6b7280', bg: '#f3f4f6' };
+    if (!status) return { text: 'Belirsiz', color: '#64748b', bg: '#f1f5f9' };
     switch (status) {
-      case 'present': return { text: 'Geldi', color: '#16a34a', bg: '#dcfce7' };
-      case 'absent': return { text: 'Gelmedi', color: '#dc2626', bg: '#fee2e2' };
-      case 'late': return { text: 'Geç Kaldı', color: '#ca8a04', bg: '#fef9c3' };
-      case 'excused': return { text: 'İzinli', color: '#4b5563', bg: '#e5e7eb' };
-      default: return { text: status, color: '#6b7280', bg: '#f3f4f6' };
+      case 'present': return { text: 'Geldi', color: '#10b981', bg: '#ecfdf5' };
+      case 'absent': return { text: 'Gelmedi', color: '#f43f5e', bg: '#fff1f2' };
+      case 'late': return { text: 'Geç Kaldı', color: '#f59e0b', bg: '#fffbeb' };
+      case 'excused': return { text: 'İzinli', color: '#475569', bg: '#f1f5f9' };
+      default: return { text: status, color: '#64748b', bg: '#f1f5f9' };
     }
   };
 
@@ -349,26 +355,27 @@ export default function ParentDashboard() {
   if (loading) {
     return (
       <View style={styles.centerContainer}>
-        <ActivityIndicator size="large" color="#2563eb" />
+        <ActivityIndicator size="large" color="#4f46e5" />
       </View>
     );
   }
 
-  // EĞER VELİYE BAĞLI HİÇBİR ÖĞRENCİ YOKSA EŞLEŞTİRME EKRANI GÖSTER
+  // EĞER VELİYE BAĞLI HİÇBİR TALEBE YOKSA EŞLEŞTİRME EKRANI GÖSTER
   if (children.length === 0) {
     return (
       <ScrollView contentContainerStyle={styles.linkContainer}>
         <View style={styles.linkCard}>
-          <Text style={styles.linkTitle}>Öğrenci Eşleştirin</Text>
+          <Text style={styles.linkTitle}>Talebe Eşleştirin</Text>
           <Text style={styles.linkSubtitle}>
-            Çocuğunuzun durumunu, yoklama raporunu ve puanlarını takip edebilmek için öğretmeninden aldığınız Öğrenci Kodunu girin.
+            Çocuğunuzun durumunu, yoklama raporunu ve puanlarını takip edebilmek için hocasından aldığınız Talebe Kodunu girin.
           </Text>
 
           <View style={styles.inputContainer}>
-            <Text style={styles.label}>Öğrenci Kodu</Text>
+            <Text style={styles.label}>Talebe Kodu</Text>
             <TextInput
               style={styles.input}
               placeholder="Örn: STD-C5D19A"
+              placeholderTextColor="#94a3b8"
               value={studentCode}
               onChangeText={setStudentCode}
               autoCapitalize="characters"
@@ -380,6 +387,7 @@ export default function ParentDashboard() {
             <TextInput
               style={styles.input}
               placeholder="Örn: 05555555555"
+              placeholderTextColor="#94a3b8"
               value={parentPhone}
               onChangeText={setParentPhone}
               keyboardType="phone-pad"
@@ -394,7 +402,7 @@ export default function ParentDashboard() {
             {linking ? (
               <ActivityIndicator color="#fff" size="small" />
             ) : (
-              <Text style={styles.btnText}>Öğrenciyi Eşleştir</Text>
+              <Text style={styles.btnText}>Talebiyi Eşleştir</Text>
             )}
           </TouchableOpacity>
         </View>
@@ -422,7 +430,7 @@ export default function ParentDashboard() {
     <FlatList
       data={history}
       keyExtractor={(item) => item.date}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor="#4f46e5" colors={["#4f46e5"]} />}
       contentContainerStyle={styles.container}
       ListHeaderComponent={
         <>
@@ -446,16 +454,38 @@ export default function ParentDashboard() {
             </ScrollView>
           )}
 
-          {/* Öğrenci Bilgi Kartı */}
+          {/* Talebe Bilgi Kartı */}
           {selectedChild && (
             <View style={styles.childInfoCard}>
               <Text style={styles.childName}>{selectedChild.name}</Text>
               <Text style={styles.childMeta}>
                 {selectedChild.school_name || 'Yükleniyor...'} · {selectedChild.class_name || 'Yükleniyor...'} Sınıfı
               </Text>
-              <Text style={styles.studentCodeText}>Öğrenci Kodu: {selectedChild.code}</Text>
+              <Text style={styles.studentCodeText}>Talebe Kodu: {selectedChild.code}</Text>
             </View>
           )}
+
+          {/* Hoca Notları / Bildirimler (Üste Taşınan Bölüm) */}
+          <Text style={styles.sectionTitle}>Hoca Notları 💬</Text>
+          <View style={styles.notificationsContainer}>
+            <ScrollView style={styles.notificationsScroll} nestedScrollEnabled>
+              {notifications.length === 0 ? (
+                <Text style={styles.noNotificationsText}>Gelen yeni not bulunmamaktadır.</Text>
+              ) : (
+                notifications.map((notif) => (
+                  <View key={notif.id} style={[styles.notificationItem, !notif.is_read && styles.notificationUnread]}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                      <Text style={styles.notificationTitle}>👨‍🏫 {notif.title}</Text>
+                      <Text style={styles.notificationTime}>
+                        {new Date(notif.created_at).toLocaleDateString('tr-TR')} {new Date(notif.created_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}
+                      </Text>
+                    </View>
+                    <Text style={styles.notificationMessage}>{notif.message}</Text>
+                  </View>
+                ))
+              )}
+            </ScrollView>
+          </View>
 
           {/* Bugüne Ait Durum Kartları */}
           <Text style={styles.sectionTitle}>Bugünkü Durumu ({formatHistoryDate(today)})</Text>
@@ -493,7 +523,7 @@ export default function ParentDashboard() {
                           <Text style={styles.gradeLabel}>{col.label}:</Text>
                           <Text style={[styles.gradeValue, { 
                             fontWeight: 'bold', 
-                            color: val === true ? '#16a34a' : val === false ? '#dc2626' : '#6b7280' 
+                            color: val === true ? '#10b981' : val === false ? '#f43f5e' : '#64748b' 
                           }]}>
                             {val === true ? '+' : val === false ? '−' : '·'}
                           </Text>
@@ -516,11 +546,11 @@ export default function ParentDashboard() {
             </View>
           </View>
 
-          {/* Günlük Öğretmen Notu Kartı */}
+          {/* Günlük Hoca Notu Kartı */}
           {todayGrades?.note && (
             <View style={styles.noteCard}>
               <View style={styles.noteCardHeader}>
-                <Text style={styles.noteCardTitle}>📝 Öğretmen Notu</Text>
+                <Text style={styles.noteCardTitle}>📝 Hoca Notu</Text>
               </View>
               <Text style={styles.noteCardText}>&quot;{todayGrades.note}&quot;</Text>
             </View>
@@ -551,48 +581,27 @@ export default function ParentDashboard() {
                 })}
               </View>
               <View style={styles.chartLegend}>
-                <View style={[styles.legendDot, { backgroundColor: '#2563eb' }]} />
+                <View style={[styles.legendDot, { backgroundColor: '#4f46e5' }]} />
                 <Text style={styles.legendText}>Günlük Toplam Başarı Puanı (Maks: {maxScore})</Text>
               </View>
             </View>
           )}
 
-          {/* BİLDİRİM MERKEZİ */}
-          <Text style={styles.sectionTitle}>Bildirim Kutusu 🔔</Text>
-          <View style={styles.notificationsContainer}>
-            <ScrollView style={styles.notificationsScroll} nestedScrollEnabled>
-              {notifications.length === 0 ? (
-                <Text style={styles.noNotificationsText}>Gelen yeni bildirim bulunmamaktadır.</Text>
-              ) : (
-                notifications.map((notif) => (
-                  <View key={notif.id} style={[styles.notificationItem, !notif.is_read && styles.notificationUnread]}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                      <Text style={styles.notificationTitle}>{notif.title}</Text>
-                      <Text style={styles.notificationTime}>
-                        {new Date(notif.created_at).toLocaleDateString('tr-TR')} {new Date(notif.created_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}
-                      </Text>
-                    </View>
-                    <Text style={styles.notificationMessage}>{notif.message}</Text>
-                  </View>
-                ))
-              )}
-            </ScrollView>
-          </View>
-
-          {/* Yeni Öğrenci Ekleme Formu (Ek Çocuk) */}
-          <Text style={styles.sectionTitle}>Yeni Çocuk Ekle</Text>
+          {/* Yeni Talebe Ekleme Formu (Ek Çocuk) */}
+          <Text style={styles.sectionTitle}>Yeni Talebe Ekle</Text>
           <View style={styles.addCard}>
             <TextInput
               style={styles.addInput}
-              placeholder="Öğrenci Kodu (örn: STD-E5D1A9)"
+              placeholder="Talebe Kodu (örn: STD-E5D1A9)"
               value={studentCode}
               onChangeText={setStudentCode}
+              placeholderTextColor="#94a3b8"
               autoCapitalize="characters"
             />
             <TextInput
               style={styles.addInput}
               placeholder="Telefon Numaranız"
-              value={parentPhone}
+              placeholderTextColor="#94a3b8"
               onChangeText={setParentPhone}
               keyboardType="phone-pad"
             />
@@ -658,134 +667,146 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#f3f4f6',
+    backgroundColor: '#f8fafc',
   },
   container: {
     padding: 16,
-    backgroundColor: '#f3f4f6',
+    backgroundColor: '#f8fafc',
   },
   linkContainer: {
     flexGrow: 1,
     justifyContent: 'center',
     padding: 20,
-    backgroundColor: '#f3f4f6',
+    backgroundColor: '#f8fafc',
   },
   linkCard: {
-    backgroundColor: '#fff',
-    padding: 24,
-    borderRadius: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 10,
-    elevation: 5,
+    backgroundColor: '#ffffff',
+    padding: 28,
+    borderRadius: 24,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.05,
+    shadowRadius: 15,
+    elevation: 4,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
   },
   linkTitle: {
     fontSize: 22,
-    fontWeight: 'bold',
-    color: '#1f2937',
+    fontWeight: '800',
+    color: '#0f172a',
     textAlign: 'center',
     marginBottom: 10,
   },
   linkSubtitle: {
     fontSize: 14,
-    color: '#6b7280',
+    color: '#64748b',
     textAlign: 'center',
     marginBottom: 24,
     lineHeight: 20,
+    fontWeight: '500',
   },
   inputContainer: {
     marginBottom: 16,
   },
   label: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#374151',
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#475569',
     marginBottom: 6,
   },
   input: {
     borderWidth: 1,
-    borderColor: '#d1d5db',
-    borderRadius: 8,
-    paddingHorizontal: 14,
+    borderColor: '#cbd5e1',
+    borderRadius: 12,
+    paddingHorizontal: 16,
     paddingVertical: 12,
     fontSize: 15,
-    backgroundColor: '#f9fafb',
-    color: '#000000',
+    backgroundColor: '#ffffff',
+    color: '#0f172a',
   },
   btnPrimary: {
-    backgroundColor: '#2563eb',
+    backgroundColor: '#4f46e5',
     paddingVertical: 14,
-    borderRadius: 8,
+    borderRadius: 12,
     alignItems: 'center',
     marginTop: 10,
+    shadowColor: '#4f46e5',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
+    elevation: 3,
   },
   btnDisabled: {
-    backgroundColor: '#93c5fd',
+    backgroundColor: '#c7d2fe',
   },
   btnText: {
     color: '#fff',
-    fontSize: 16,
-    fontWeight: 'bold',
+    fontSize: 15,
+    fontWeight: '700',
   },
   childSelector: {
     flexDirection: 'row',
     marginBottom: 14,
   },
   childChip: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 18,
     paddingVertical: 10,
-    borderRadius: 20,
-    backgroundColor: '#e5e7eb',
+    borderRadius: 25,
+    backgroundColor: '#f1f5f9',
     marginRight: 8,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
   },
   childChipActive: {
-    backgroundColor: '#2563eb',
+    backgroundColor: '#4f46e5',
+    borderColor: '#4f46e5',
   },
   childChipText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#4b5563',
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#64748b',
   },
   childChipTextActive: {
     color: '#fff',
   },
   childInfoCard: {
-    backgroundColor: '#2563eb',
-    padding: 20,
-    borderRadius: 14,
+    backgroundColor: '#4f46e5',
+    padding: 24,
+    borderRadius: 20,
     marginBottom: 16,
-    shadowColor: '#2563eb',
-    shadowOffset: { width: 0, height: 4 },
+    shadowColor: '#4f46e5',
+    shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.2,
-    shadowRadius: 8,
-    elevation: 4,
+    shadowRadius: 12,
+    elevation: 6,
   },
   childName: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#fff',
+    fontSize: 22,
+    fontWeight: '800',
+    color: '#ffffff',
   },
   childMeta: {
     fontSize: 13,
-    color: '#bfdbfe',
-    marginTop: 4,
+    color: '#c7d2fe',
+    marginTop: 6,
+    fontWeight: '600',
   },
   studentCodeText: {
     fontSize: 12,
-    fontWeight: '600',
-    color: '#fff',
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
+    fontWeight: '700',
+    color: '#ffffff',
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
     alignSelf: 'flex-start',
-    marginTop: 10,
+    marginTop: 12,
   },
   sectionTitle: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: '#1f2937',
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0f172a',
     marginTop: 16,
     marginBottom: 10,
   },
@@ -796,37 +817,39 @@ const styles = StyleSheet.create({
   },
   todayCard: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: '#ffffff',
     padding: 16,
-    borderRadius: 12,
-    minHeight: 110,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 5,
+    borderRadius: 16,
+    minHeight: 120,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.03,
+    shadowRadius: 12,
     elevation: 2,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
     justifyContent: 'center',
   },
   todayCardTitle: {
-    fontSize: 14,
-    fontWeight: 'bold',
-    color: '#4b5563',
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#475569',
     marginBottom: 8,
   },
   statusBadge: {
     paddingHorizontal: 12,
     paddingVertical: 6,
-    borderRadius: 20,
+    borderRadius: 8,
     alignSelf: 'flex-start',
   },
   statusText: {
-    fontSize: 14,
-    fontWeight: 'bold',
+    fontSize: 13,
+    fontWeight: '800',
   },
   noDataText: {
     fontSize: 13,
-    color: '#9ca3af',
-    fontStyle: 'italic',
+    color: '#94a3b8',
+    fontWeight: '500',
   },
   todayGradesList: {
     gap: 4,
@@ -837,27 +860,30 @@ const styles = StyleSheet.create({
   },
   gradeLabel: {
     fontSize: 12,
-    color: '#6b7280',
+    color: '#64748b',
+    fontWeight: '600',
   },
   gradeValue: {
     fontSize: 12,
-    fontWeight: 'bold',
-    color: '#1f2937',
+    fontWeight: '800',
+    color: '#0f172a',
   },
 
-  // Öğretmen Notu Kartı
+  // Hoca Notu Kartı
   noteCard: {
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    padding: 16,
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    padding: 18,
     marginBottom: 16,
     borderLeftWidth: 4,
-    borderLeftColor: '#3b82f6',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 5,
+    borderLeftColor: '#4f46e5',
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.03,
+    shadowRadius: 12,
     elevation: 2,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
   },
   noteCardHeader: {
     flexDirection: 'row',
@@ -865,33 +891,36 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   noteCardTitle: {
-    fontSize: 14,
-    fontWeight: 'bold',
-    color: '#1e3a8a',
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#4f46e5',
   },
   noteCardText: {
     fontSize: 13,
-    color: '#374151',
+    color: '#334155',
     lineHeight: 18,
+    fontWeight: '500',
     fontStyle: 'italic',
   },
 
   // Gelişim Grafiği Stilleri
   chartCard: {
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    padding: 16,
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    padding: 18,
     marginBottom: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 5,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.03,
+    shadowRadius: 12,
     elevation: 2,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
   },
   chartCardTitle: {
     fontSize: 13,
-    fontWeight: 'bold',
-    color: '#4b5563',
+    fontWeight: '800',
+    color: '#475569',
     marginBottom: 16,
   },
   chartContainer: {
@@ -901,35 +930,35 @@ const styles = StyleSheet.create({
     height: 140,
     paddingBottom: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#f3f4f6',
+    borderBottomColor: '#f1f5f9',
   },
   chartBarWrapper: {
     alignItems: 'center',
   },
   chartBarValue: {
     fontSize: 10,
-    fontWeight: '700',
-    color: '#2563eb',
+    fontWeight: '800',
+    color: '#4f46e5',
     marginBottom: 4,
   },
   chartBarBg: {
     width: 16,
     height: 110,
-    backgroundColor: '#f3f4f6',
+    backgroundColor: '#f1f5f9',
     borderRadius: 8,
     justifyContent: 'flex-end',
     overflow: 'hidden',
   },
   chartBarFill: {
     width: '100%',
-    backgroundColor: '#2563eb',
+    backgroundColor: '#4f46e5',
     borderRadius: 8,
   },
   chartBarLabel: {
     fontSize: 9,
-    color: '#6b7280',
+    color: '#64748b',
     marginTop: 6,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   chartLegend: {
     flexDirection: 'row',
@@ -939,125 +968,140 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   legendDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
   },
   legendText: {
     fontSize: 11,
-    color: '#6b7280',
+    color: '#64748b',
+    fontWeight: '600',
   },
 
   // Bildirim Kutusu Stilleri
   notificationsContainer: {
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    padding: 12,
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    padding: 14,
     marginBottom: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 5,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.03,
+    shadowRadius: 12,
     elevation: 2,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
   },
   notificationsScroll: {
     maxHeight: 180,
   },
   noNotificationsText: {
-    color: '#9ca3af',
+    color: '#64748b',
     textAlign: 'center',
     fontStyle: 'italic',
     paddingVertical: 20,
     fontSize: 13,
+    fontWeight: '500',
   },
   notificationItem: {
-    padding: 10,
-    borderRadius: 8,
-    backgroundColor: '#f9fafb',
+    padding: 14,
+    borderRadius: 12,
+    backgroundColor: '#ffffff',
     marginBottom: 8,
     borderWidth: 1,
-    borderColor: '#f3f4f6',
+    borderColor: '#e2e8f0',
+    borderLeftWidth: 4,
+    borderLeftColor: '#cbd5e1',
   },
   notificationUnread: {
-    backgroundColor: '#eff6ff',
-    borderColor: '#bfdbfe',
+    backgroundColor: '#f5f7ff',
+    borderColor: '#e2e8f0',
+    borderLeftColor: '#4f46e5',
   },
   notificationTitle: {
     fontSize: 12,
-    fontWeight: '700',
-    color: '#1e3a8a',
+    fontWeight: '800',
+    color: '#4f46e5',
   },
   notificationTime: {
     fontSize: 9,
-    color: '#6b7280',
+    color: '#94a3b8',
+    fontWeight: '700',
   },
   notificationMessage: {
     fontSize: 12,
-    color: '#4b5563',
+    color: '#334155',
     lineHeight: 16,
+    fontWeight: '500',
   },
 
   // Ek Çocuk Ekle
   addCard: {
-    backgroundColor: '#fff',
-    padding: 16,
-    borderRadius: 12,
+    backgroundColor: '#ffffff',
+    padding: 18,
+    borderRadius: 16,
     gap: 10,
     marginBottom: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 5,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.03,
+    shadowRadius: 12,
     elevation: 2,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
   },
   addInput: {
     borderWidth: 1,
-    borderColor: '#e5e7eb',
-    borderRadius: 8,
-    paddingHorizontal: 12,
+    borderColor: '#cbd5e1',
+    borderRadius: 12,
+    paddingHorizontal: 14,
     paddingVertical: 10,
     fontSize: 14,
-    backgroundColor: '#f9fafb',
+    backgroundColor: '#ffffff',
+    color: '#0f172a',
   },
   btnAdd: {
-    backgroundColor: '#2563eb',
+    backgroundColor: '#4f46e5',
     paddingVertical: 12,
-    borderRadius: 8,
+    borderRadius: 12,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   btnAddText: {
     color: '#fff',
     fontSize: 14,
-    fontWeight: 'bold',
+    fontWeight: '700',
   },
 
   // Geçmiş Raporu Listesi
   historyRow: {
-    backgroundColor: '#fff',
+    backgroundColor: '#ffffff',
     padding: 16,
-    borderRadius: 12,
+    borderRadius: 16,
     marginBottom: 8,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 3,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.02,
+    shadowRadius: 8,
     elevation: 1,
+    borderWidth: 1,
+    borderColor: '#f1f5f9',
   },
   historyMeta: {
     gap: 6,
   },
   historyDate: {
-    fontSize: 14,
-    fontWeight: 'bold',
-    color: '#1f2937',
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0f172a',
   },
   historyAttBadge: {
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 12,
+    borderRadius: 6,
     alignSelf: 'flex-start',
   },
   historyGrades: {
@@ -1066,13 +1110,15 @@ const styles = StyleSheet.create({
   },
   historyGradeText: {
     fontSize: 12,
-    color: '#4b5563',
+    color: '#475569',
+    fontWeight: '600',
   },
   emptyHistoryText: {
     textAlign: 'center',
-    color: '#6b7280',
+    color: '#64748b',
     fontSize: 14,
     paddingVertical: 30,
     fontStyle: 'italic',
+    fontWeight: '500',
   },
 });

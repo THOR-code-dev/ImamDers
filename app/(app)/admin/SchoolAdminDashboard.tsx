@@ -52,7 +52,7 @@ export default function SchoolAdminDashboard() {
                     <TouchableOpacity style={styles.card} onPress={() => router.push(`/(app)/admin/school/${item.id}`)}>
                         <View style={{ flex: 1 }}>
                             <Text style={styles.cardTitle}>{item.name}</Text>
-                            <Text style={styles.cardMeta}>{item.class_count} sınıf · {item.teacher_count} öğretmen</Text>
+                            <Text style={styles.cardMeta}>{item.class_count} sınıf · {item.teacher_count} hoca</Text>
                         </View>
                         <Text style={styles.arrow}>Yönet →</Text>
                     </TouchableOpacity>

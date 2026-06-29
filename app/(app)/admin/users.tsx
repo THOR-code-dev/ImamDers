@@ -17,7 +17,7 @@ type School = { id: string; name: string };
 
 const ROLES = [
     { value: 'parent', label: 'Veli', color: '#ea580c' },
-    { value: 'teacher', label: 'Öğretmen', color: '#059669' },
+    { value: 'teacher', label: 'Hoca', color: '#059669' },
     { value: 'school_admin', label: 'Müdür', color: '#0891b2' },
     { value: 'super_admin', label: 'Süper Admin', color: '#7c3aed' },
 ];
