@@ -65,19 +65,38 @@ const HAFIZLIK_COLUMNS: ColumnConfigItem[] = [
   { key: 'davranis', label: 'Sınıf İçi', short: 'S', type: 'number', min: 0, max: 10 }
 ];
 
-const DAY_NAMES: Record<number, string> = { 2: 'Sal', 3: 'Çar', 4: 'Per', 5: 'Cum', 6: 'Cmt' };
+const DAY_LABELS: Record<number, string> = {
+  1: 'Pzt',
+  2: 'Sal',
+  3: 'Çar',
+  4: 'Per',
+  5: 'Cum',
+  6: 'Cmt',
+  0: 'Paz'
+};
 
-function getWeekDates(date: Date): string[] {
-  const day = date.getDay(); // 0=Sun,1=Mon,2=Tue...6=Sat
-  let diff: number;
-  if (day === 0) diff = -5;      // Pazar → geçen Salı
-  else if (day === 1) diff = -6; // Pazartesi → geçen Salı
-  else diff = -(day - 2);        // Salı=0, Çar=-1... Cmt=-4
-  const tuesday = new Date(date);
-  tuesday.setDate(date.getDate() + diff);
-  return Array.from({ length: 5 }, (_, i) => {
-    const d = new Date(tuesday);
-    d.setDate(tuesday.getDate() + i);
+function getWeekDates(date: Date, daysConfig: number[]): string[] {
+  const activeDays = daysConfig && daysConfig.length > 0 ? daysConfig : [2, 3, 4, 5, 6];
+  const startDayNum = activeDays[0];
+  const currentDayNum = date.getDay();
+  
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  const startIdx = order.indexOf(startDayNum);
+  const currentIdx = order.indexOf(currentDayNum);
+  
+  let diff = currentIdx - startIdx;
+  if (diff < 0) {
+    diff += 7;
+  }
+  
+  const startOfWeek = new Date(date);
+  startOfWeek.setDate(date.getDate() - diff);
+  
+  return activeDays.map(dayNum => {
+    const targetIdx = order.indexOf(dayNum);
+    const dayDiff = targetIdx - startIdx;
+    const d = new Date(startOfWeek);
+    d.setDate(startOfWeek.getDate() + dayDiff);
     return d.toISOString().split('T')[0];
   });
 }
@@ -98,6 +117,8 @@ export default function ClassDetailScreen() {
   const [newColLabel, setNewColLabel] = useState('');
   const [newColType, setNewColType] = useState<'number' | 'boolean'>('number');
   const [savingColumns, setSavingColumns] = useState(false);
+  const [daysConfig, setDaysConfig] = useState<number[]>([2, 3, 4, 5, 6]);
+  const [editingDays, setEditingDays] = useState<number[]>([]);
 
   // Yoklama Sihirbazı (Wizard) State'leri
   const [wizardVisible, setWizardVisible] = useState(false);
@@ -155,13 +176,18 @@ export default function ClassDetailScreen() {
     }
 
     setLoading(true);
-    const { data: classData } = await supabase.from('classes').select('name, columns_config').eq('id', id).single();
+    const { data: classData } = await supabase.from('classes').select('name, columns_config, days_config').eq('id', id).single();
     if (classData) {
       setClassName(classData.name);
       if (classData.columns_config && Array.isArray(classData.columns_config)) {
         setColumnsConfig(classData.columns_config);
       } else {
         setColumnsConfig(DEFAULT_COLUMNS);
+      }
+      if (classData.days_config && Array.isArray(classData.days_config)) {
+        setDaysConfig(classData.days_config);
+      } else {
+        setDaysConfig([2, 3, 4, 5, 6]);
       }
     }
 
@@ -260,6 +286,20 @@ export default function ClassDetailScreen() {
       ...prev,
       [studentId]: prev[studentId] === status ? null : status
     }));
+  };
+
+  const toggleEditingDay = (dayNum: number) => {
+    setEditingDays(prev => {
+      let next;
+      if (prev.includes(dayNum)) {
+        if (prev.length <= 1) return prev;
+        next = prev.filter(d => d !== dayNum);
+      } else {
+        next = [...prev, dayNum];
+      }
+      const order = [1, 2, 3, 4, 5, 6, 0];
+      return [...next].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    });
   };
 
   const toggleHadis = (studentId: string, colKey: string) => {
@@ -489,7 +529,7 @@ export default function ClassDetailScreen() {
   const openWeeklyReport = async () => {
     setWeeklyLoading(true);
     setWeeklyModal(true);
-    const dates = getWeekDates(new Date());
+    const dates = getWeekDates(new Date(), daysConfig);
     setWeekDates(dates);
 
     const studentIds = students.map(s => s.id);
@@ -531,7 +571,7 @@ export default function ClassDetailScreen() {
     const dayNum = d.getDay();
     const dd = String(d.getDate()).padStart(2, '0');
     const mm = String(d.getMonth() + 1).padStart(2, '0');
-    return `${DAY_NAMES[dayNum] ?? '?'}\n${dd}/${mm}`;
+    return `${DAY_LABELS[dayNum] ?? '?'}\n${dd}/${mm}`;
   };
 
   const total = (g: DayGrade | undefined) => {
@@ -598,10 +638,11 @@ export default function ClassDetailScreen() {
                 style={[styles.actionBtn, { backgroundColor: '#4b5563' }]} 
                 onPress={() => {
                   setEditingColumns([...columnsConfig]);
+                  setEditingDays([...daysConfig]);
                   setColumnsModalVisible(true);
                 }}
               >
-                <Text style={styles.actionBtnText}>⚙️ Sütunlar</Text>
+                <Text style={styles.actionBtnText}>⚙️ Ayarlar</Text>
               </TouchableOpacity>
               <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#8b5cf6' }]} onPress={openWeeklyReport}>
                 <Text style={styles.actionBtnText}>Haftalık</Text>
@@ -913,11 +954,11 @@ export default function ClassDetailScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* Sütun Düzenleme Modalı */}
+      {/* Sınıf Ayarları Modalı */}
       <Modal visible={columnsModalVisible} transparent animationType="slide">
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
           <View style={[styles.modalContent, { maxHeight: '85%' }]}>
-            <Text style={styles.modalTitle}>Sınıf Sütunlarını Düzenle ⚙️</Text>
+            <Text style={styles.modalTitle}>Sınıf Ayarları ⚙️</Text>
             
             <ScrollView style={{ width: '100%', maxHeight: 350 }}>
               {/* Şablon Seçimi */}
@@ -989,6 +1030,92 @@ export default function ClassDetailScreen() {
                   <Text style={styles.addColumnBtnText}>Ekle</Text>
                 </TouchableOpacity>
               </View>
+
+              {/* Aktif Günler Seçimi */}
+              <Text style={styles.columnsSectionTitle}>Aktif Haftalık Günler</Text>
+              <View style={styles.templateBtnRow}>
+                <TouchableOpacity 
+                  style={[
+                    styles.templateBtn, 
+                    editingDays.length === 5 && 
+                    editingDays.includes(2) && 
+                    editingDays.includes(6) && 
+                    styles.templateBtnActive
+                  ]} 
+                  onPress={() => setEditingDays([2, 3, 4, 5, 6])}
+                >
+                  <Text style={[
+                    styles.templateBtnText, 
+                    editingDays.length === 5 && 
+                    editingDays.includes(2) && 
+                    editingDays.includes(6) && 
+                    styles.templateBtnTextActive
+                  ]}>Salı - Cumartesi</Text>
+                </TouchableOpacity>
+                
+                <TouchableOpacity 
+                  style={[
+                    styles.templateBtn, 
+                    editingDays.length === 5 && 
+                    editingDays.includes(1) && 
+                    editingDays.includes(5) && 
+                    styles.templateBtnActive
+                  ]} 
+                  onPress={() => setEditingDays([1, 2, 3, 4, 5])}
+                >
+                  <Text style={[
+                    styles.templateBtnText, 
+                    editingDays.length === 5 && 
+                    editingDays.includes(1) && 
+                    editingDays.includes(5) && 
+                    styles.templateBtnTextActive
+                  ]}>Pazartesi - Cuma</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity 
+                  style={[
+                    styles.templateBtn, 
+                    editingDays.length === 6 && 
+                    editingDays.includes(1) && 
+                    editingDays.includes(6) && 
+                    styles.templateBtnActive
+                  ]} 
+                  onPress={() => setEditingDays([1, 2, 3, 4, 5, 6])}
+                >
+                  <Text style={[
+                    styles.templateBtnText, 
+                    editingDays.length === 6 && 
+                    editingDays.includes(1) && 
+                    editingDays.includes(6) && 
+                    styles.templateBtnTextActive
+                  ]}>Pazartesi - Cumartesi</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginVertical: 12 }}>
+                {[1, 2, 3, 4, 5, 6, 0].map((dayNum) => {
+                  const label = DAY_LABELS[dayNum];
+                  const isActive = editingDays.includes(dayNum);
+                  return (
+                    <TouchableOpacity
+                      key={dayNum}
+                      style={[
+                        styles.templateBtn,
+                        { flex: 0, paddingHorizontal: 12, paddingVertical: 8 },
+                        isActive && styles.templateBtnActive
+                      ]}
+                      onPress={() => toggleEditingDay(dayNum)}
+                    >
+                      <Text style={[
+                        styles.templateBtnText,
+                        isActive && styles.templateBtnTextActive
+                      ]}>
+                        {label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
             </ScrollView>
 
             <View style={[styles.modalButtons, { marginTop: 20 }]}>
@@ -1001,15 +1128,19 @@ export default function ClassDetailScreen() {
                   setSavingColumns(true);
                   const { error } = await supabase
                     .from('classes')
-                    .update({ columns_config: editingColumns })
+                    .update({ 
+                      columns_config: editingColumns,
+                      days_config: editingDays
+                    })
                     .eq('id', id);
                     
                   if (error) {
-                    Alert.alert('Hata', 'Sütunlar kaydedilemedi: ' + error.message);
+                    Alert.alert('Hata', 'Ayarlar kaydedilemedi: ' + error.message);
                   } else {
                     setColumnsConfig(editingColumns);
+                    setDaysConfig(editingDays);
                     setColumnsModalVisible(false);
-                    Alert.alert('Başarılı', 'Sınıf sütunları güncellendi.');
+                    Alert.alert('Başarılı', 'Sınıf ayarları güncellendi.');
                     fetchClassData(true);
                   }
                   setSavingColumns(false);
