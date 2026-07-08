@@ -605,12 +605,27 @@ tr:hover td {
 
 /* Veli Web Paneli (ParentDashboardWeb) Styles */
 .parent-layout {
+  --primary-color: #4f46e5;
+  --primary-hover: #4338ca;
+  --primary-light: #e0e7ff;
   max-width: 600px;
   margin: 0 auto;
   min-height: 100vh;
   background-color: var(--bg-color);
   display: flex;
   flex-direction: column;
+}
+
+.toggle-auth-link {
+  color: var(--primary-color);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+.toggle-auth-link:hover {
+  color: var(--primary-hover);
+  text-decoration: underline;
 }
 
 .parent-header {

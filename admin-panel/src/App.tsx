@@ -64,6 +64,8 @@ export default function App() {
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
+  const [isSignUp, setIsSignUp] = useState(false);
+  const [fullName, setFullName] = useState('');
 
   // Data States
   const [schools, setSchools] = useState<School[]>([]);
@@ -154,7 +156,7 @@ export default function App() {
     try {
       const { data, error } = await supabase
         .from('profiles')
-        .select('id, full_name, role')
+        .select('id, full_name, role, email')
         .eq('id', uid)
         .single();
 
@@ -409,6 +411,39 @@ export default function App() {
       }
     } catch (err: any) {
       setAuthError('Giriş hatası: ' + err.message);
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleSignUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+    if (!fullName.trim() || !email.trim() || !password.trim()) {
+      setAuthError('Lütfen tüm alanları doldurun.');
+      return;
+    }
+    setAuthLoading(true);
+    try {
+      const { error } = await supabase.auth.signUp({
+        email: email,
+        password: password,
+        options: {
+          data: {
+            full_name: fullName.trim(),
+            role: 'parent',
+          }
+        }
+      });
+      if (error) {
+        setAuthError('Kayıt başarısız: ' + error.message);
+      } else {
+        alert('Kayıt Başarılı. Hesabınız oluşturuldu. Şimdi giriş yapabilirsiniz.');
+        setIsSignUp(false);
+        setFullName('');
+      }
+    } catch (err: any) {
+      setAuthError('Kayıt hatası: ' + err.message);
     } finally {
       setAuthLoading(false);
     }
@@ -673,9 +708,23 @@ export default function App() {
         <div className="login-card">
           <div style={{ fontSize: '48px', textAlign: 'center', display: 'flex', justifyContent: 'center', marginBottom: '16px' }}>📚</div>
           <h1 className="login-title">DersTakip</h1>
-          <p className="login-subtitle">PC Yönetim Paneli Giriş</p>
+          <p className="login-subtitle">{isSignUp ? 'Veli Kayıt Ol' : 'PC Yönetim Paneli Giriş'}</p>
           
-          <form onSubmit={handleLogin}>
+          <form onSubmit={isSignUp ? handleSignUp : handleLogin}>
+            {isSignUp && (
+              <div className="form-group">
+                <label className="form-label">Ad Soyad</label>
+                <input 
+                  type="text" 
+                  className="form-control" 
+                  placeholder="Adınız Soyadınız" 
+                  value={fullName}
+                  onChange={e => setFullName(e.target.value)}
+                  required
+                />
+              </div>
+            )}
+
             <div className="form-group">
               <label className="form-label">E-posta</label>
               <input 
@@ -707,12 +756,27 @@ export default function App() {
             )}
 
             <button type="submit" className="btn btn-primary" style={{ width: '100%', padding: '12px' }} disabled={authLoading}>
-              {authLoading ? 'Giriş Yapılıyor...' : 'Giriş Yap'}
+              {authLoading ? (isSignUp ? 'Kaydediliyor...' : 'Giriş Yapılıyor...') : (isSignUp ? 'Kayıt Ol (Veli)' : 'Giriş Yap')}
             </button>
           </form>
+
+          <div className="toggle-auth-container" style={{ marginTop: '16px', textAlign: 'center' }}>
+            <a 
+              href="#" 
+              className="toggle-auth-link" 
+              onClick={(e) => {
+                e.preventDefault();
+                setIsSignUp(!isSignUp);
+                setAuthError('');
+              }}
+              style={{ fontSize: '13px', color: 'var(--primary-color)', fontWeight: '700', textDecoration: 'none' }}
+            >
+              {isSignUp ? 'Zaten hesabınız var mı? Giriş Yapın' : 'Veli misiniz? Buradan Kayıt Olun'}
+            </a>
+          </div>
           
           <p style={{ fontSize: '11px', color: '#64748b', textAlign: 'center', marginTop: '24px', lineHeight: '1.5' }}>
-            Bu panele Süper Admin, Okul Müdürü ve Veliler giriş yapabilir.
+            {isSignUp ? 'Kaydolan veliler talebe koduyla çocuklarını eşleştirebilir.' : 'Bu panele Süper Admin, Okul Müdürü ve Veliler giriş yapabilir.'}
           </p>
         </div>
       </div>

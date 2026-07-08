@@ -39,7 +39,7 @@ type NotificationLog = {
 };
 
 type ParentDashboardWebProps = {
-  userProfile: { id: string; full_name: string | null };
+  userProfile: { id: string; full_name: string | null; email?: string };
   onLogout: () => void;
 };
 
@@ -282,12 +282,19 @@ export default function ParentDashboardWeb({ userProfile, onLogout }: ParentDash
     );
   }
 
-  // EĞER VELİYE BAĞLI HİÇBİR ÖĞRENCİ YOKSA EŞLEŞTİRME EKRANI GÖSTER
+  // EĞER VELİYE BAĞLI HİÇBİR TALEBE YOKSA EŞLEŞTİRME EKRANI GÖSTER
   if (children.length === 0) {
     return (
       <div className="parent-layout">
         <header className="parent-header">
           <div className="parent-header-brand">📚 DersTakip</div>
+          <div className="parent-header-user" style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px' }}>
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontWeight: '800', color: 'var(--text-primary)' }}>Veli: {userProfile.full_name || 'İsimsiz'}</div>
+              {userProfile.email && <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{userProfile.email}</div>}
+            </div>
+            <div style={{ fontSize: '20px' }}>👤</div>
+          </div>
           <button className="parent-header-logout" onClick={onLogout}>Çıkış</button>
         </header>
         <main className="parent-main">
@@ -353,6 +360,13 @@ export default function ParentDashboardWeb({ userProfile, onLogout }: ParentDash
     <div className="parent-layout">
       <header className="parent-header">
         <div className="parent-header-brand">📚 DersTakip</div>
+        <div className="parent-header-user" style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px' }}>
+          <div style={{ textAlign: 'right' }}>
+            <div style={{ fontWeight: '800', color: 'var(--text-primary)' }}>Veli: {userProfile.full_name || 'İsimsiz'}</div>
+            {userProfile.email && <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{userProfile.email}</div>}
+          </div>
+          <div style={{ fontSize: '20px' }}>👤</div>
+        </div>
         <button className="parent-header-logout" onClick={onLogout}>Çıkış</button>
       </header>
 
