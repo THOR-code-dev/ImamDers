@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from './lib/supabase';
 import ParentDashboardWeb from './components/ParentDashboardWeb';
+import ClassGradingWeb from './components/ClassGradingWeb';
 
 // Types
 type UserRole = 'super_admin' | 'school_admin' | 'teacher' | 'parent';
@@ -44,6 +45,12 @@ type NotificationItem = {
   message: string;
   created_at: string;
   student_name?: string;
+  student_code?: string;
+  parent_name?: string;
+  parent_email?: string;
+  teacher_name?: string;
+  class_name?: string;
+  school_name?: string;
 };
 
 const ROLES = [
@@ -87,6 +94,13 @@ export default function App() {
   const [userSearchTerm, setUserSearchTerm] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
   const [userSchoolFilter, setUserSchoolFilter] = useState('');
+
+  // Notification Filter States
+  const [notifSearch, setNotifSearch] = useState('');
+  const [notifSchoolFilter, setNotifSchoolFilter] = useState('');
+  const [notifClassFilter, setNotifClassFilter] = useState('');
+  const [notifTypeFilter, setNotifTypeFilter] = useState('');
+  const [notifDateFilter, setNotifDateFilter] = useState('');
 
   // Credential Modal State
   const [credentialModal, setCredentialModal] = useState<Profile | null>(null);
@@ -193,6 +207,130 @@ export default function App() {
     }
   }, [userProfile, activeTab]);
 
+  const loadEnrichedNotifications = async (limitCount?: number) => {
+    try {
+      const query = supabase
+        .from('notifications')
+        .select('id, parent_id, student_id, sender_id, title, message, created_at, students(id, name, code, class_id, classes(id, name, school_id, schools(id, name)))')
+        .order('created_at', { ascending: false });
+
+      if (limitCount) {
+        query.limit(limitCount);
+      }
+
+      const { data: notifData } = await query;
+      if (notifData && notifData.length > 0) {
+        const parentIds = Array.from(new Set(notifData.map((n: any) => n.parent_id).filter(Boolean)));
+        const senderIds = Array.from(new Set(notifData.map((n: any) => n.sender_id).filter(Boolean)));
+
+        const parentProfiles: Record<string, { name: string; email: string }> = {};
+        if (parentIds.length > 0) {
+          const { data: pData } = await supabase.from('profiles').select('id, full_name, email').in('id', parentIds);
+          pData?.forEach((p: any) => {
+            parentProfiles[p.id] = { name: p.full_name || 'Veli', email: p.email || '' };
+          });
+        }
+
+        const senderProfiles: Record<string, string> = {};
+        if (senderIds.length > 0) {
+          const { data: sData } = await supabase.from('profiles').select('id, full_name').in('id', senderIds);
+          sData?.forEach((s: any) => {
+            senderProfiles[s.id] = s.full_name || '';
+          });
+        }
+
+        const classIds = Array.from(new Set(notifData.map((n: any) => n.students?.class_id).filter(Boolean)));
+        const classTeachersMap: Record<string, string> = {};
+        if (classIds.length > 0) {
+          const { data: tcData } = await supabase.from('teacher_classes').select('class_id, user_id').in('class_id', classIds);
+          if (tcData && tcData.length > 0) {
+            const teacherUserIds = Array.from(new Set(tcData.map((tc: any) => tc.user_id)));
+            const { data: tProfiles } = await supabase.from('profiles').select('id, full_name').in('id', teacherUserIds);
+            const tMap: Record<string, string> = {};
+            tProfiles?.forEach((tp: any) => { tMap[tp.id] = tp.full_name || ''; });
+
+            tcData.forEach((tc: any) => {
+              const name = tMap[tc.user_id];
+              if (name) {
+                if (classTeachersMap[tc.class_id]) {
+                  if (!classTeachersMap[tc.class_id].includes(name)) {
+                    classTeachersMap[tc.class_id] += `, ${name}`;
+                  }
+                } else {
+                  classTeachersMap[tc.class_id] = name;
+                }
+              }
+            });
+          }
+        }
+
+        const enrichedNotifs: NotificationItem[] = notifData.map((n: any) => {
+          const std = n.students;
+          const cls = std?.classes;
+          const sch = cls?.schools;
+          const parentInfo = n.parent_id ? parentProfiles[n.parent_id] : null;
+          const senderName = n.sender_id ? senderProfiles[n.sender_id] : (cls?.id ? classTeachersMap[cls.id] : null);
+
+          return {
+            id: n.id,
+            title: n.title,
+            message: n.message,
+            created_at: n.created_at,
+            student_name: std?.name || '-',
+            student_code: std?.code || '-',
+            class_name: cls?.name || '-',
+            school_name: sch?.name || '-',
+            parent_name: parentInfo?.name || '-',
+            parent_email: parentInfo?.email || '',
+            teacher_name: senderName || 'Hoca'
+          };
+        });
+
+        setNotifications(enrichedNotifs);
+      } else {
+        setNotifications([]);
+      }
+
+      // Also ensure classes & schools are loaded for filter dropdowns
+      const { data: clList } = await supabase.from('classes').select('id, name, school_id, schools(name)').order('name');
+      if (clList) setClasses(clList.map((c: any) => ({ id: c.id, name: c.name, school_id: c.school_id, school_name: c.schools?.name })));
+      const { data: scList } = await supabase.from('schools').select('id, name').order('name');
+      if (scList) setSchools(scList);
+    } catch (e) {
+      console.error('Error loading notifications:', e);
+    }
+  };
+
+  const filteredNotifications = notifications.filter(n => {
+    const matchesSearch = !notifSearch.trim() || 
+      (n.student_name || '').toLowerCase().includes(notifSearch.toLowerCase()) ||
+      (n.parent_name || '').toLowerCase().includes(notifSearch.toLowerCase()) ||
+      (n.teacher_name || '').toLowerCase().includes(notifSearch.toLowerCase()) ||
+      (n.message || '').toLowerCase().includes(notifSearch.toLowerCase()) ||
+      (n.title || '').toLowerCase().includes(notifSearch.toLowerCase());
+
+    const matchesSchool = !notifSchoolFilter || n.school_name === notifSchoolFilter;
+    const matchesClass = !notifClassFilter || n.class_name === notifClassFilter;
+    const matchesType = !notifTypeFilter || n.title === notifTypeFilter;
+
+    let matchesDate = true;
+    if (notifDateFilter) {
+      const notifDate = new Date(n.created_at);
+      const now = new Date();
+      if (notifDateFilter === 'today') {
+        matchesDate = notifDate.toDateString() === now.toDateString();
+      } else if (notifDateFilter === '7days') {
+        const diffDays = (now.getTime() - notifDate.getTime()) / (1000 * 3600 * 24);
+        matchesDate = diffDays <= 7;
+      } else if (notifDateFilter === '30days') {
+        const diffDays = (now.getTime() - notifDate.getTime()) / (1000 * 3600 * 24);
+        matchesDate = diffDays <= 30;
+      }
+    }
+
+    return matchesSearch && matchesSchool && matchesClass && matchesType && matchesDate;
+  });
+
   const fetchData = async () => {
     setLoadingData(true);
     try {
@@ -212,22 +350,8 @@ export default function App() {
           notifications: notifCount ?? 0
         });
 
-        // Last 5 notifications
-        const { data: lastNotifs } = await supabase
-          .from('notifications')
-          .select('id, title, message, created_at, students(name)')
-          .order('created_at', { ascending: false })
-          .limit(5);
-        
-        if (lastNotifs) {
-          setNotifications(lastNotifs.map((n: any) => ({
-            id: n.id,
-            title: n.title,
-            message: n.message,
-            created_at: n.created_at,
-            student_name: n.students?.name
-          })));
-        }
+        // Notifications helper loader
+        await loadEnrichedNotifications(5);
       }
 
       if (activeTab === 'schools') {
@@ -244,7 +368,7 @@ export default function App() {
         }
 
         // Also fetch classes to support class list/drill-down inside schools
-        const { data: classesData } = await supabase.from('classes').select('id, name, school_id, schools(name)').order('name');
+        const { data: classesData } = await supabase.from('classes').select('id, name, school_id, columns_config, days_config, schools(name)').order('name');
         if (classesData) {
           const enrichedClasses = await Promise.all(
             classesData.map(async (c: any) => {
@@ -261,7 +385,9 @@ export default function App() {
                 school_id: c.school_id,
                 school_name: c.schools?.name,
                 student_count: stdCount ?? 0,
-                assigned_teachers
+                assigned_teachers,
+                columns_config: c.columns_config,
+                days_config: c.days_config
               };
             })
           );
@@ -380,16 +506,7 @@ export default function App() {
       }
 
       if (activeTab === 'notifications') {
-        const { data: notifData } = await supabase.from('notifications').select('id, title, message, created_at, students(name)').order('created_at', { ascending: false });
-        if (notifData) {
-          setNotifications(notifData.map((n: any) => ({
-            id: n.id,
-            title: n.title,
-            message: n.message,
-            created_at: n.created_at,
-            student_name: n.students?.name
-          })));
-        }
+        await loadEnrichedNotifications();
       }
 
     } catch (e) {
@@ -839,7 +956,7 @@ export default function App() {
             setSelectedSchoolId(null);
             setSelectedClassId(null);
           }}>
-            <span>🎓</span> Öğrenciler
+            <span>🎓</span> Talebeler
           </a>
           <a className={`sidebar-item ${activeTab === 'notifications' ? 'active' : ''}`} onClick={() => setActiveTab('notifications')}>
             <span>🔔</span> Bildirim Geçmişi
@@ -860,7 +977,7 @@ export default function App() {
             {activeTab === 'schools' && 'Okul Yönetimi'}
             {activeTab === 'users' && 'Kullanıcı & Rol Yönetimi'}
             {activeTab === 'classes' && 'Sınıf Yönetimi'}
-            {activeTab === 'students' && 'Öğrenci Yönetimi'}
+            {activeTab === 'students' && 'Talebe Yönetimi'}
             {activeTab === 'notifications' && 'Gönderilen Bildirim Raporları'}
           </h2>
           <div className="user-profile">
@@ -901,14 +1018,14 @@ export default function App() {
                     </div>
                     <div className="stat-card">
                       <div>
-                        <div className="stat-label">Aktif Öğretmen</div>
+                        <div className="stat-label">Aktif Hoca</div>
                         <div className="stat-value">{stats.teachers}</div>
                       </div>
                       <div className="stat-icon-wrapper" style={{ backgroundColor: '#fffbeb', color: '#f59e0b' }}>👥</div>
                     </div>
                     <div className="stat-card">
                       <div>
-                        <div className="stat-label">Toplam Öğrenci</div>
+                        <div className="stat-label">Toplam Talebe</div>
                         <div className="stat-value">{stats.students}</div>
                       </div>
                       <div className="stat-icon-wrapper" style={{ backgroundColor: '#fef2f2', color: '#ef4444' }}>🎓</div>
@@ -918,32 +1035,38 @@ export default function App() {
                   <div className="table-card">
                     <div className="table-header">
                       <h3 className="table-title">Son Gönderilen 5 Veli Bildirimi</h3>
-                      <button className="btn btn-secondary btn-sm" onClick={() => setActiveTab('notifications')}>Tümünü Gör</button>
+                      <button className="btn btn-secondary btn-sm" onClick={() => setActiveTab('notifications')}>Tümünü & Filtreleri Gör</button>
                     </div>
                     <div className="table-container">
                       <table>
                         <thead>
                           <tr>
-                            <th>Öğrenci</th>
-                            <th>Başlık</th>
-                            <th>Mesaj</th>
+                            <th>Gönderen Hoca</th>
+                            <th>Talebe</th>
+                            <th>Alıcı Veli</th>
+                            <th>Sınıf / Okul</th>
+                            <th>Mesaj Raporu</th>
                             <th>Tarih</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {notifications.map((n) => (
+                          {notifications.slice(0, 5).map((n) => (
                             <tr key={n.id}>
-                              <td style={{ fontWeight: 'bold' }}>{n.student_name || '-'}</td>
-                              <td>{n.title}</td>
-                              <td style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>{n.message}</td>
-                              <td style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                              <td style={{ fontWeight: '600', color: 'var(--primary-color)' }}>👨‍🏫 {n.teacher_name || 'Hoca'}</td>
+                              <td style={{ fontWeight: 'bold' }}>🎓 {n.student_name || '-'}</td>
+                              <td>👨‍👩‍👧 {n.parent_name || '-'}</td>
+                              <td><span className="badge badge-info">{n.class_name || '-'}</span> <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>({n.school_name || '-'})</span></td>
+                              <td>
+                                <strong>{n.title}:</strong> <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>{n.message}</span>
+                              </td>
+                              <td style={{ fontSize: '12px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
                                 {new Date(n.created_at).toLocaleString('tr-TR')}
                               </td>
                             </tr>
                           ))}
                           {notifications.length === 0 && (
                             <tr>
-                              <td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Henüz gönderilmiş bir bildirim bulunmuyor.</td>
+                              <td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Henüz gönderilmiş bir bildirim bulunmuyor.</td>
                             </tr>
                           )}
                         </tbody>
@@ -1082,69 +1205,15 @@ export default function App() {
                     );
                   })()}
 
-                  {/* 3. LEVEL: STUDENTS LIST (drill down inside class) */}
-                  {selectedSchoolId && selectedClassId && (() => {
-                    const currentSchool = schools.find(s => s.id === selectedSchoolId);
-                    const currentClass = classes.find(c => c.id === selectedClassId);
-                    const classStudents = students.filter(s => s.class_id === selectedClassId);
-                    return (
-                      <>
-                        <div className="breadcrumb">
-                          <span className="breadcrumb-link" onClick={() => { setSelectedClassId(null); setSelectedSchoolId(null); }}>Okullar</span>
-                          <span className="breadcrumb-separator">/</span>
-                          <span className="breadcrumb-link" onClick={() => setSelectedClassId(null)}>{currentSchool?.name || 'Okul'}</span>
-                          <span className="breadcrumb-separator">/</span>
-                          <span>{currentClass?.name || 'Sınıf'}</span>
-                        </div>
-
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-                          <button className="btn btn-secondary" onClick={() => setSelectedClassId(null)}>← Sınıf Listesine Dön</button>
-                          <button className="btn btn-primary" onClick={() => {
-                            setStudentClassId(selectedClassId);
-                            setStudentModal(true);
-                          }}>+ Sınıf Öğrencisi Ekle</button>
-                        </div>
-
-                        <div className="table-card">
-                          <div className="table-container">
-                            <table>
-                              <thead>
-                                <tr>
-                                  <th>Öğrenci Adı Soyadı</th>
-                                  <th>Öğrenci Kodu (Veli Eşleştirme)</th>
-                                  <th style={{ textAlign: 'right' }}>İşlemler</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {classStudents.map((s) => (
-                                  <tr key={s.id}>
-                                    <td style={{ fontWeight: 'bold' }}>🎓 {s.name}</td>
-                                    <td>
-                                      <code 
-                                        onClick={() => handleCopyStudentCode(s.name, s.code)}
-                                        style={{ backgroundColor: '#f1f5f9', padding: '4px 8px', borderRadius: '4px', fontWeight: 'bold', fontSize: '13px', color: '#3b82f6', cursor: 'pointer', border: '1px dashed #3b82f6', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                                        title="Kopyalamak için tıklayın (İsim - Kod)"
-                                      >
-                                        {s.code} 📋
-                                      </code>
-                                    </td>
-                                    <td style={{ textAlign: 'right' }}>
-                                      <button className="btn btn-danger btn-sm" onClick={() => handleDeleteStudent(s.id, s.name)}>Sil</button>
-                                    </td>
-                                  </tr>
-                                ))}
-                                {classStudents.length === 0 && (
-                                  <tr>
-                                    <td colSpan={3} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Bu sınıfa kayıtlı öğrenci bulunmamaktadır.</td>
-                                  </tr>
-                                )}
-                              </tbody>
-                            </table>
-                          </div>
-                        </div>
-                      </>
-                    );
-                  })()}
+                  {/* 3. LEVEL: CLASS GRADING & STUDENTS MANAGEMENT */}
+                  {selectedSchoolId && selectedClassId && (
+                    <ClassGradingWeb 
+                      classId={selectedClassId} 
+                      supabase={supabase} 
+                      onBack={() => setSelectedClassId(null)} 
+                      fetchData={fetchData}
+                    />
+                  )}
                 </>
               )}
 
@@ -1270,7 +1339,7 @@ export default function App() {
                   {/* Search & Filter Bar */}
                   <div className="filter-bar">
                     <div className="filter-item filter-item-search">
-                      <label className="form-label">Öğrenci Ara</label>
+                      <label className="form-label">Talebe Ara</label>
                       <input 
                         type="text" 
                         className="form-control" 
@@ -1314,12 +1383,12 @@ export default function App() {
                     <div>
                       <button className="btn btn-primary" onClick={() => {
                         if (classes.length === 0) {
-                          alert('Öğrenci eklemek için önce en az bir sınıf oluşturmalısınız.');
+                          alert('Talebe eklemek için önce en az bir sınıf oluşturmalısınız.');
                           return;
                         }
                         setStudentClassId(classes[0].id);
                         setStudentModal(true);
-                      }}>+ Yeni Öğrenci Ekle</button>
+                      }}>+ Yeni Talebe Ekle</button>
                     </div>
                   </div>
 
@@ -1328,8 +1397,8 @@ export default function App() {
                       <table>
                         <thead>
                           <tr>
-                            <th>Öğrenci Adı</th>
-                            <th>Öğrenci Kodu (Veli Eşleştirme)</th>
+                            <th>Talebe Adı</th>
+                            <th>Talebe Kodu (Veli Eşleştirme)</th>
                             <th>Sınıfı</th>
                             <th>Okulu</th>
                             <th style={{ textAlign: 'right' }}>İşlemler</th>
@@ -1369,37 +1438,143 @@ export default function App() {
 
               {/* TAB 6: NOTIFICATIONS */}
               {activeTab === 'notifications' && (
-                <div className="table-card">
-                  <div className="table-container">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Öğrenci</th>
-                          <th>Başlık</th>
-                          <th>Mesaj Raporu</th>
-                          <th>Gönderilme Tarihi</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {notifications.map((n) => (
-                          <tr key={n.id}>
-                            <td style={{ fontWeight: 'bold' }}>{n.student_name || '-'}</td>
-                            <td>{n.title}</td>
-                            <td style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>{n.message}</td>
-                            <td style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
-                              {new Date(n.created_at).toLocaleString('tr-TR')}
-                            </td>
-                          </tr>
+                <>
+                  {/* Search & Filter Bar */}
+                  <div className="filter-bar">
+                    <div className="filter-item filter-item-search">
+                      <label className="form-label">Arama (Hoca, Talebe, Veli, Mesaj)</label>
+                      <input 
+                        type="text" 
+                        className="form-control" 
+                        placeholder="İsim, mesaj veya başlık ile ara..." 
+                        value={notifSearch}
+                        onChange={e => setNotifSearch(e.target.value)}
+                      />
+                    </div>
+                    <div className="filter-item">
+                      <label className="form-label">Okul Filtresi</label>
+                      <select 
+                        className="form-control" 
+                        value={notifSchoolFilter}
+                        onChange={e => {
+                          setNotifSchoolFilter(e.target.value);
+                          setNotifClassFilter('');
+                        }}
+                      >
+                        <option value="">Tüm Okullar</option>
+                        {schools.map(s => (
+                          <option key={s.id} value={s.name}>{s.name}</option>
                         ))}
-                        {notifications.length === 0 && (
-                          <tr>
-                            <td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Gönderilmiş bildirim bulunmamaktadır.</td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
+                      </select>
+                    </div>
+                    <div className="filter-item">
+                      <label className="form-label">Sınıf Filtresi</label>
+                      <select 
+                        className="form-control" 
+                        value={notifClassFilter}
+                        onChange={e => setNotifClassFilter(e.target.value)}
+                      >
+                        <option value="">Tüm Sınıflar</option>
+                        {classes
+                          .filter(c => !notifSchoolFilter || c.school_name === notifSchoolFilter)
+                          .map(c => (
+                            <option key={c.id} value={c.name}>{c.name} ({c.school_name})</option>
+                          ))
+                        }
+                      </select>
+                    </div>
+                    <div className="filter-item">
+                      <label className="form-label">Bildirim Tipi</label>
+                      <select 
+                        className="form-control" 
+                        value={notifTypeFilter}
+                        onChange={e => setNotifTypeFilter(e.target.value)}
+                      >
+                        <option value="">Tüm Tipler</option>
+                        <option value="Yoklama Bilgilendirmesi">Yoklama Bilgilendirmesi</option>
+                        <option value="Hoca Notu">Hoca Notu</option>
+                      </select>
+                    </div>
+                    <div className="filter-item">
+                      <label className="form-label">Tarih Aralığı</label>
+                      <select 
+                        className="form-control" 
+                        value={notifDateFilter}
+                        onChange={e => setNotifDateFilter(e.target.value)}
+                      >
+                        <option value="">Tüm Zamanlar</option>
+                        <option value="today">Bugün</option>
+                        <option value="7days">Son 7 Gün</option>
+                        <option value="30days">Son 30 Gün</option>
+                      </select>
+                    </div>
                   </div>
-                </div>
+
+                  <div className="table-card">
+                    <div className="table-header">
+                      <h3 className="table-title">Gönderilen Bildirim Raporları ({filteredNotifications.length})</h3>
+                    </div>
+                    <div className="table-container">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Gönderen Hoca</th>
+                            <th>İlgili Talebe</th>
+                            <th>Alıcı Veli</th>
+                            <th>Sınıf / Okul</th>
+                            <th>Bildirim Tipi & Mesaj</th>
+                            <th>Gönderilme Tarihi</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredNotifications.map((n) => (
+                            <tr key={n.id}>
+                              <td style={{ fontWeight: '600', color: 'var(--primary-color)' }}>
+                                👨‍🏫 {n.teacher_name || 'Hoca'}
+                              </td>
+                              <td>
+                                <div style={{ fontWeight: 'bold' }}>🎓 {n.student_name || '-'}</div>
+                                {n.student_code && (
+                                  <div style={{ fontSize: '11px', color: '#64748b' }}>Kod: {n.student_code}</div>
+                                )}
+                              </td>
+                              <td>
+                                <div style={{ fontWeight: '600' }}>👨‍👩‍👧 {n.parent_name || '-'}</div>
+                                {n.parent_email && (
+                                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{n.parent_email}</div>
+                                )}
+                              </td>
+                              <td>
+                                <div><span className="badge badge-info">{n.class_name || '-'}</span></div>
+                                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>🏫 {n.school_name || '-'}</div>
+                              </td>
+                              <td>
+                                <div style={{ marginBottom: '4px' }}>
+                                  <span className={`badge ${n.title === 'Hoca Notu' ? 'badge-success' : 'badge-primary'}`}>
+                                    {n.title}
+                                  </span>
+                                </div>
+                                <div style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: '1.4' }}>
+                                  {n.message}
+                                </div>
+                              </td>
+                              <td style={{ fontSize: '12px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                                {new Date(n.created_at).toLocaleString('tr-TR')}
+                              </td>
+                            </tr>
+                          ))}
+                          {filteredNotifications.length === 0 && (
+                            <tr>
+                              <td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '24px' }}>
+                                Filtrelere uygun gönderilmiş bildirim bulunmamaktadır.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </>
               )}
             </>
           )}

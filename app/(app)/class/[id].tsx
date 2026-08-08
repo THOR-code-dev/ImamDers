@@ -1,4 +1,5 @@
 import { useLocalSearchParams, useFocusEffect } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Sharing from 'expo-sharing';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -103,6 +104,8 @@ function getWeekDates(date: Date, daysConfig: number[]): string[] {
 
 export default function ClassDetailScreen() {
   const { id } = useLocalSearchParams();
+  const insets = useSafeAreaInsets();
+  const inputRefs = useRef<Record<string, any>>({});
   const [students, setStudents] = useState<Student[]>([]);
   const [grades, setGrades] = useState<Record<string, GradeRecord>>({});
   const [attendance, setAttendance] = useState<Record<string, AttendanceStatus | null>>({});
@@ -138,6 +141,7 @@ export default function ClassDetailScreen() {
 
   const dailyRef = useRef<ViewShot>(null);
   const today = new Date().toISOString().split('T')[0];
+  const [selectedDate, setSelectedDate] = useState<string>(today);
   const [isExporting, setIsExporting] = useState(false);
 
   // Hangi öğrencinin not girişinin açık olduğunu tutan state
@@ -147,31 +151,112 @@ export default function ClassDetailScreen() {
   const loadedDateRef = useRef<string>('');
   const loadedClassIdRef = useRef<string>('');
 
+  // İlk yüklenen notları ve yoklama durumlarını tutacak referanslar (mükerrer bildirimi önlemek için)
+  const initialNotesRef = useRef<Record<string, string>>({});
+  const initialAttendanceRef = useRef<Record<string, string>>({});
+
+  // Custom Date Picker Modal States
+  const [datePickerVisible, setDatePickerVisible] = useState(false);
+  const [calendarMonth, setCalendarMonth] = useState(new Date());
+
+  const formatDisplayDate = (dateStr: string) => {
+    const d = new Date(dateStr + 'T12:00:00');
+    const dayNum = d.getDay();
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const yyyy = d.getFullYear();
+    const dayName = DAY_LABELS[dayNum] || '';
+    return `${dayName}, ${dd}/${mm}/${yyyy}`;
+  };
+
+  const formatHistoryDate = (dateStr: string) => {
+    if (!dateStr) return '';
+    const parts = dateStr.split('-');
+    if (parts.length !== 3) return dateStr;
+    const [y, m, d] = parts;
+    return `${d}/${m}/${y}`;
+  };
+
+  const changeDate = (offset: number) => {
+    const d = new Date(selectedDate + 'T12:00:00');
+    d.setDate(d.getDate() + offset);
+    const newDateStr = d.toISOString().split('T')[0];
+    setSelectedDate(newDateStr);
+  };
+
+  const jumpToToday = () => {
+    setSelectedDate(today);
+    setCalendarMonth(new Date());
+  };
+
+  const changeCalendarMonth = (offset: number) => {
+    const newMonth = new Date(calendarMonth);
+    newMonth.setMonth(newMonth.getMonth() + offset);
+    setCalendarMonth(newMonth);
+  };
+
+  const renderCalendarDays = () => {
+    const year = calendarMonth.getFullYear();
+    const month = calendarMonth.getMonth();
+    const firstDayIndex = new Date(year, month, 1).getDay();
+    const adjustedFirstDay = firstDayIndex === 0 ? 6 : firstDayIndex - 1;
+    const totalDays = new Date(year, month + 1, 0).getDate();
+    const prevTotalDays = new Date(year, month, 0).getDate();
+    const days = [];
+
+    for (let i = adjustedFirstDay - 1; i >= 0; i--) {
+      days.push({
+        day: prevTotalDays - i,
+        monthOffset: -1,
+        date: new Date(year, month - 1, prevTotalDays - i)
+      });
+    }
+
+    for (let i = 1; i <= totalDays; i++) {
+      days.push({
+        day: i,
+        monthOffset: 0,
+        date: new Date(year, month, i)
+      });
+    }
+
+    const totalCells = 42;
+    const nextPadding = totalCells - days.length;
+    for (let i = 1; i <= nextPadding; i++) {
+      days.push({
+        day: i,
+        monthOffset: 1,
+        date: new Date(year, month + 1, i)
+      });
+    }
+
+    return days;
+  };
+
   // Focus olduğunda verileri yeniden çek (tarih değişmiş olabilir, önbellek temizlenir)
   useFocusEffect(
     React.useCallback(() => {
-      fetchClassData();
-    }, [id])
+      fetchClassData(false, selectedDate);
+    }, [id, selectedDate])
   );
 
   // Uygulama arka plandan ön plana geldiğinde (aktifleştiğinde) verileri güncelle
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextAppState) => {
       if (nextAppState === 'active') {
-        fetchClassData();
+        fetchClassData(false, selectedDate);
       }
     });
     return () => {
       subscription.remove();
     };
-  }, [id]);
+  }, [id, selectedDate]);
 
-  async function fetchClassData(force = false) {
-    const currentToday = new Date().toISOString().split('T')[0];
+  async function fetchClassData(force = false, targetDate = selectedDate) {
     const classIdStr = Array.isArray(id) ? id[0] : id || '';
 
-    // Gün değişmediyse, sınıf ID'si aynıysa ve force=true değilse fetch işlemini atla
-    if (!force && loadedDateRef.current === currentToday && loadedClassIdRef.current === classIdStr) {
+    // Seçilen tarih değişmediyse, sınıf ID'si aynıysa ve force=true değilse fetch işlemini atla
+    if (!force && loadedDateRef.current === targetDate && loadedClassIdRef.current === classIdStr) {
       return;
     }
 
@@ -192,15 +277,17 @@ export default function ClassDetailScreen() {
     }
 
     const { data: stdData } = await supabase.from('students').select('*').eq('class_id', id).order('name');
-    const { data: gradesData } = await supabase.from('grades').select('*').eq('evaluation_date', today);
+    const { data: gradesData } = await supabase.from('grades').select('*').eq('evaluation_date', targetDate);
     
     if (stdData) {
       setStudents(stdData);
       
       // Load Grades
       const gradesMap: Record<string, GradeRecord> = {};
+      const notesMap: Record<string, string> = {};
       stdData.forEach((s: Student) => {
         const existing = gradesData?.find((g: any) => g.student_id === s.id);
+        notesMap[s.id] = existing?.note || '';
         if (existing) {
           gradesMap[s.id] = {
             id: existing.id,
@@ -225,19 +312,23 @@ export default function ClassDetailScreen() {
         }
       });
       setGrades(gradesMap);
+      initialNotesRef.current = notesMap;
 
       // Load Attendance
-      const { data: attData } = await supabase.from('attendance').select('*').in('student_id', stdData.map(s => s.id)).eq('attendance_date', today);
+      const { data: attData } = await supabase.from('attendance').select('*').in('student_id', stdData.map(s => s.id)).eq('attendance_date', targetDate);
       const attMap: Record<string, AttendanceStatus | null> = {};
+      const attsMap: Record<string, string> = {};
       stdData.forEach((s: Student) => {
         const existing = attData?.find((a: any) => a.student_id === s.id);
         attMap[s.id] = existing ? (existing.status as AttendanceStatus) : null;
+        attsMap[s.id] = existing ? existing.status : '';
       });
       setAttendance(attMap);
+      initialAttendanceRef.current = attsMap;
     }
 
     // Yükleme başarılı olduktan sonra ref değerlerini güncelle
-    loadedDateRef.current = currentToday;
+    loadedDateRef.current = targetDate;
     loadedClassIdRef.current = classIdStr;
     setLoading(false);
   }
@@ -324,6 +415,7 @@ export default function ClassDetailScreen() {
 
   const sendMockNotificationsForGrades = async () => {
     try {
+      const { data: { user } } = await supabase.auth.getUser();
       const studentIds = students.map(s => s.id);
       const { data: parentLinks } = await supabase
         .from('student_parents')
@@ -337,13 +429,20 @@ export default function ClassDetailScreen() {
         const student = students.find(s => s.id === link.student_id);
         const g = grades[link.student_id];
         if (student && g && g.note && g.note.trim()) {
-          notificationsToInsert.push({
-            parent_id: link.parent_id,
-            student_id: link.student_id,
-            title: 'Hoca Notu',
-            message: `${student.name} isimli talebemiz için hoca notu: "${g.note.trim()}"`,
-            is_read: false
-          });
+          const initialNote = initialNotesRef.current[link.student_id] || '';
+          const currentNote = g.note.trim();
+          
+          // Sadece not değiştiyse veya yeni eklendiyse bildirim gönder
+          if (currentNote !== initialNote.trim()) {
+            notificationsToInsert.push({
+              sender_id: user?.id || null,
+              parent_id: link.parent_id,
+              student_id: link.student_id,
+              title: 'Hoca Notu',
+              message: `${student.name} isimli talebemiz için hoca notu: "${currentNote}"`,
+              is_read: false
+            });
+          }
         }
       }
 
@@ -357,6 +456,7 @@ export default function ClassDetailScreen() {
 
   const sendMockNotificationsForAttendance = async (currentAttMap: any) => {
     try {
+      const { data: { user } } = await supabase.auth.getUser();
       const statusLabels: Record<string, string> = {
         present: 'Geldi',
         absent: 'Gelmedi',
@@ -377,14 +477,22 @@ export default function ClassDetailScreen() {
         const student = students.find(s => s.id === link.student_id);
         const status = currentAttMap[link.student_id];
         if (student && status) {
-          const message = `Sayın Velimiz, Talebemiz ${student.name}'in bugünkü (${today}) ders yoklama durumu: ${statusLabels[status]}.`;
-          notificationsToInsert.push({
-            parent_id: link.parent_id,
-            student_id: link.student_id,
-            title: 'Yoklama Bilgilendirmesi',
-            message: message,
-            is_read: false
-          });
+          const initialAtt = initialAttendanceRef.current[link.student_id] || '';
+          
+          // Sadece yoklama durumu değiştiyse bildirim gönder
+          if (status !== initialAtt) {
+            const isSelectedToday = selectedDate === today;
+            const dateLabel = isSelectedToday ? 'bugünkü' : `${formatHistoryDate(selectedDate)} tarihindeki`;
+            const message = `Sayın Velimiz, Talebemiz ${student.name}'in ${dateLabel} ders yoklama durumu: ${statusLabels[status]}.`;
+            notificationsToInsert.push({
+              sender_id: user?.id || null,
+              parent_id: link.parent_id,
+              student_id: link.student_id,
+              title: 'Yoklama Bilgilendirmesi',
+              message: message,
+              is_read: false
+            });
+          }
         }
       }
 
@@ -398,10 +506,19 @@ export default function ClassDetailScreen() {
 
   const saveGrades = async () => {
     setSaving(true);
-    const toUpsert = Object.values(grades).map(g => {
+    const generateUUID = () => {
+      return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+        const r = Math.random() * 16 | 0;
+        const v = c === 'x' ? r : (r & 0x3 | 0x8);
+        return v.toString(16);
+      });
+    };
+
+    const toUpsert = Object.entries(grades).map(([studentId, g]) => {
       const record: any = {
-        student_id: g.student_id,
-        evaluation_date: today,
+        id: g.id || generateUUID(),
+        student_id: studentId,
+        evaluation_date: selectedDate,
         ezber: g.ezber,
         yuzune: g.yuzune,
         davranis: g.davranis,
@@ -409,7 +526,6 @@ export default function ClassDetailScreen() {
         grades_data: g.grades_data || {},
         note: g.note || null
       };
-      if (g.id) record.id = g.id;
       return record;
     });
     const { error } = await supabase.from('grades').upsert(toUpsert, { onConflict: 'student_id,evaluation_date' });
@@ -429,7 +545,7 @@ export default function ClassDetailScreen() {
       .filter(([_, status]) => status !== null)
       .map(([studentId, status]) => ({
         student_id: studentId,
-        attendance_date: today,
+        attendance_date: selectedDate,
         status,
       }));
 
@@ -601,8 +717,21 @@ export default function ClassDetailScreen() {
 
   if (loading) return <ActivityIndicator size="large" color="#4f46e5" style={{ marginTop: 50 }} />;
 
+  const numericInputs: string[] = [];
+  students.forEach(student => {
+    columnsConfig.forEach(col => {
+      if (col.type === 'number') {
+        numericInputs.push(`${student.id}-${col.key}`);
+      }
+    });
+  });
+
   return (
-    <View style={styles.container}>
+    <KeyboardAvoidingView 
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'} 
+      style={{ flex: 1 }}
+    >
+      <View style={[styles.container, { paddingBottom: insets.bottom || 12 }]}>
       {/* Header Buttons */}
       <View style={styles.headerButtons}>
         <TouchableOpacity style={styles.actionBtn} onPress={() => setModalVisible(true)}>
@@ -668,6 +797,29 @@ export default function ClassDetailScreen() {
         </TouchableOpacity>
       </View>
 
+      {/* Date Switcher Row */}
+      {!isExporting && (
+        <View style={styles.dateSwitcherContainer}>
+          <TouchableOpacity style={styles.dateArrowBtn} onPress={() => changeDate(-1)}>
+            <Text style={styles.dateArrowText}>◀</Text>
+          </TouchableOpacity>
+          
+          <TouchableOpacity style={styles.dateDisplayBtn} onPress={() => setDatePickerVisible(true)}>
+            <Text style={styles.dateDisplayText}>📅 {formatDisplayDate(selectedDate)}</Text>
+          </TouchableOpacity>
+          
+          <TouchableOpacity style={styles.dateArrowBtn} onPress={() => changeDate(1)}>
+            <Text style={styles.dateArrowText}>▶</Text>
+          </TouchableOpacity>
+
+          {selectedDate !== today && (
+            <TouchableOpacity style={styles.todayBtn} onPress={jumpToToday}>
+              <Text style={styles.todayBtnText}>Bugün</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
+
       {/* Main Content Area */}
       <ScrollView style={{ flex: 1 }}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
@@ -677,7 +829,7 @@ export default function ClassDetailScreen() {
               // GRADES VIEW
               <View>
                 <View style={styles.tableHeader}>
-                  <Text style={[styles.headerCell, { flex: 2, textAlign: 'left' }]}>{className} — Puanlar ({today})</Text>
+                  <Text style={[styles.headerCell, { flex: 2, textAlign: 'left' }]}>{className} — Puanlar ({formatDisplayDate(selectedDate).split(', ')[1]})</Text>
                   <View style={styles.headerScores}>
                     {columnsConfig.map((col) => (
                       <Text key={col.key} style={[styles.headerScoreText, { width: col.type === 'boolean' ? 50 : 60 }]}>
@@ -745,14 +897,25 @@ export default function ClassDetailScreen() {
                                 </TouchableOpacity>
                               );
                             } else {
+                              const inputKey = `${student.id}-${col.key}`;
+                              const idx = numericInputs.indexOf(inputKey);
+                              const isLast = idx === numericInputs.length - 1;
                               return (
                                 <TextInput
                                   key={col.key}
+                                  ref={el => { inputRefs.current[inputKey] = el; }}
                                   style={styles.gradeInput}
                                   keyboardType="numeric"
                                   maxLength={2}
                                   value={val?.toString() || ''}
                                   onChangeText={v => handleGradeChange(student.id, col.key, v)}
+                                  returnKeyType={isLast ? 'done' : 'next'}
+                                  onSubmitEditing={() => {
+                                    if (!isLast) {
+                                      const nextKey = numericInputs[idx + 1];
+                                      inputRefs.current[nextKey]?.focus();
+                                    }
+                                  }}
                                 />
                               );
                             }
@@ -781,7 +944,7 @@ export default function ClassDetailScreen() {
               // ATTENDANCE VIEW
               <View style={{ minWidth: 420 }}>
                 <View style={styles.tableHeader}>
-                  <Text style={[styles.headerCell, { flex: 2, textAlign: 'left' }]}>{className} — Yoklama ({today})</Text>
+                  <Text style={[styles.headerCell, { flex: 2, textAlign: 'left' }]}>{className} — Yoklama ({formatDisplayDate(selectedDate).split(', ')[1]})</Text>
                   <Text style={[styles.headerCell, { width: 230, textAlign: 'center' }]}>Durum</Text>
                 </View>
                 {students.map((student) => {
@@ -1245,7 +1408,77 @@ export default function ClassDetailScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* Custom Date Picker Modal */}
+      <Modal visible={datePickerVisible} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={styles.calendarCard}>
+            <View style={styles.calendarHeader}>
+              <TouchableOpacity onPress={() => changeCalendarMonth(-1)}>
+                <Text style={styles.calendarNavText}>◀</Text>
+              </TouchableOpacity>
+              <Text style={styles.calendarMonthTitle}>
+                {calendarMonth.toLocaleString('tr-TR', { month: 'long', year: 'numeric' })}
+              </Text>
+              <TouchableOpacity onPress={() => changeCalendarMonth(1)}>
+                <Text style={styles.calendarNavText}>▶</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Days of Week Headers */}
+            <View style={styles.calendarWeekRow}>
+              {['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'].map(d => (
+                <Text key={d} style={styles.calendarWeekText}>{d}</Text>
+              ))}
+            </View>
+
+            {/* Days Grid */}
+            <View style={styles.calendarGrid}>
+              {renderCalendarDays().map((dObj, idx) => {
+                const dateStr = dObj.date.toISOString().split('T')[0];
+                const isSelected = dateStr === selectedDate;
+                const isToday = dateStr === today;
+                const isCurrentMonth = dObj.monthOffset === 0;
+
+                return (
+                  <TouchableOpacity
+                    key={idx}
+                    style={[
+                      styles.calendarDayBtn,
+                      isSelected && styles.calendarDaySelected,
+                      isToday && !isSelected && styles.calendarDayToday
+                    ]}
+                    onPress={() => {
+                      setSelectedDate(dateStr);
+                      setDatePickerVisible(false);
+                    }}
+                  >
+                    <Text
+                      style={[
+                        styles.calendarDayText,
+                        !isCurrentMonth && styles.calendarDayTextMuted,
+                        isSelected && styles.calendarDayTextSelected,
+                        isToday && !isSelected && styles.calendarDayTextToday
+                      ]}
+                    >
+                      {dObj.day}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <TouchableOpacity
+              style={styles.calendarCloseBtn}
+              onPress={() => setDatePickerVisible(false)}
+            >
+              <Text style={styles.calendarCloseBtnText}>Kapat</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
+  </KeyboardAvoidingView>
   );
 }
 
@@ -1600,5 +1833,144 @@ const styles = StyleSheet.create({
   addColumnRow: { flexDirection: 'row', gap: 6, alignItems: 'center', marginTop: 12, backgroundColor: '#f8fafc', padding: 10, borderRadius: 10, borderWidth: 1, borderColor: '#cbd5e1' },
   addColumnInput: { flex: 2, borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, paddingVertical: 6, paddingHorizontal: 8, fontSize: 12, backgroundColor: '#ffffff', color: '#0f172a' },
   addColumnBtn: { backgroundColor: '#4f46e5', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, justifyContent: 'center', alignItems: 'center' },
-  addColumnBtnText: { color: '#fff', fontSize: 12, fontWeight: '700' }
+  addColumnBtnText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  
+  // Custom Date Switcher Styles
+  dateSwitcherContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#ffffff',
+    marginHorizontal: 16,
+    marginBottom: 12,
+    borderRadius: 16,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    gap: 8,
+  },
+  dateArrowBtn: {
+    padding: 8,
+    borderRadius: 8,
+    backgroundColor: '#f1f5f9',
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dateArrowText: {
+    fontSize: 14,
+    color: '#475569',
+    fontWeight: 'bold',
+  },
+  dateDisplayBtn: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 6,
+  },
+  dateDisplayText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#0f172a',
+  },
+  todayBtn: {
+    backgroundColor: '#e0e7ff',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 10,
+  },
+  todayBtnText: {
+    color: '#4f46e5',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  calendarCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 24,
+    padding: 20,
+    width: '90%',
+    maxWidth: 360,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.1,
+    shadowRadius: 20,
+    elevation: 5,
+  },
+  calendarHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  calendarNavText: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#4f46e5',
+    padding: 8,
+  },
+  calendarMonthTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0f172a',
+  },
+  calendarWeekRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    marginBottom: 8,
+  },
+  calendarWeekText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#64748b',
+    width: 36,
+    textAlign: 'center',
+  },
+  calendarGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-around',
+  },
+  calendarDayBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginVertical: 4,
+  },
+  calendarDaySelected: {
+    backgroundColor: '#4f46e5',
+  },
+  calendarDayToday: {
+    borderWidth: 1.5,
+    borderColor: '#4f46e5',
+  },
+  calendarDayText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#0f172a',
+  },
+  calendarDayTextMuted: {
+    color: '#cbd5e1',
+  },
+  calendarDayTextSelected: {
+    color: '#ffffff',
+    fontWeight: '700',
+  },
+  calendarDayTextToday: {
+    color: '#4f46e5',
+    fontWeight: '700',
+  },
+  calendarCloseBtn: {
+    marginTop: 16,
+    backgroundColor: '#f1f5f9',
+    paddingVertical: 12,
+    borderRadius: 16,
+    alignItems: 'center',
+  },
+  calendarCloseBtnText: {
+    color: '#475569',
+    fontWeight: '700',
+    fontSize: 14,
+  }
 });
