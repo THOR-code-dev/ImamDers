@@ -11,12 +11,15 @@ import {
 import { useAuth } from '../../../context/AuthContext';
 import { supabase } from '../../../lib/supabase';
 
+import BroadcastModal from '../../../components/BroadcastModal';
+
 type School = { id: string; name: string; class_count: number; teacher_count: number };
 
 export default function SchoolAdminDashboard() {
     const { user } = useAuth();
     const [schools, setSchools] = useState<School[]>([]);
     const [loading, setLoading] = useState(true);
+    const [broadcastModalVisible, setBroadcastModalVisible] = useState(false);
 
     const fetchSchools = async () => {
         setLoading(true);
@@ -43,6 +46,14 @@ export default function SchoolAdminDashboard() {
 
     return (
         <View style={styles.container}>
+            {/* Broadcast Action Button */}
+            <TouchableOpacity 
+                style={styles.broadcastBtn}
+                onPress={() => setBroadcastModalVisible(true)}
+            >
+                <Text style={styles.broadcastBtnText}>📢 Okula Toplu Duyuru Gönder</Text>
+            </TouchableOpacity>
+
             <FlatList
                 data={schools}
                 keyExtractor={(item) => item.id}
@@ -61,12 +72,33 @@ export default function SchoolAdminDashboard() {
                     loading ? null : <Text style={styles.emptyText}>Yönettiğiniz okul bulunamadı.</Text>
                 }
             />
+
+            <BroadcastModal
+                visible={broadcastModalVisible}
+                onClose={() => setBroadcastModalVisible(false)}
+                userRole="school_admin"
+                userId={user?.id}
+            />
         </View>
     );
 }
 
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: '#f3f4f6' },
+    broadcastBtn: {
+        backgroundColor: '#4f46e5',
+        marginHorizontal: 16,
+        marginTop: 16,
+        paddingVertical: 14,
+        borderRadius: 14,
+        alignItems: 'center',
+        shadowColor: '#4f46e5',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.2,
+        shadowRadius: 8,
+        elevation: 3,
+    },
+    broadcastBtnText: { color: '#ffffff', fontSize: 15, fontWeight: '700' },
     list: { padding: 16 },
     card: {
         backgroundColor: '#fff', padding: 20, borderRadius: 12, marginBottom: 12,

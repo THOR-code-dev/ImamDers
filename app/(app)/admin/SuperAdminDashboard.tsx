@@ -14,16 +14,20 @@ import {
     TouchableOpacity,
     View
 } from 'react-native';
+import { useAuth } from '../../../context/AuthContext';
 import { supabase } from '../../../lib/supabase';
+import BroadcastModal from '../../../components/BroadcastModal';
 
 type School = { id: string; name: string; class_count: number; teacher_count: number };
 type UserItem = { id: string; full_name: string | null; email: string; role: string; school_names: string };
 
 export default function SuperAdminDashboard() {
+    const { user } = useAuth();
     const [schools, setSchools] = useState<School[]>([]);
     const [users, setUsers] = useState<UserItem[]>([]);
     const [loading, setLoading] = useState(true);
     const [activeTab, setActiveTab] = useState<'schools' | 'users'>('schools');
+    const [broadcastModalVisible, setBroadcastModalVisible] = useState(false);
 
     // Add school modal
     const [schoolModal, setSchoolModal] = useState(false);
@@ -122,6 +126,13 @@ export default function SuperAdminDashboard() {
                 </TouchableOpacity>
             </View>
 
+            <TouchableOpacity 
+                style={{ backgroundColor: '#4f46e5', margin: 16, marginBottom: 0, paddingVertical: 14, borderRadius: 12, alignItems: 'center' }}
+                onPress={() => setBroadcastModalVisible(true)}
+            >
+                <Text style={{ color: '#ffffff', fontSize: 15, fontWeight: '700' }}>📢 Toplu Duyuru Gönder (Sistem / Okul / Sınıf)</Text>
+            </TouchableOpacity>
+
             <ScrollView
                 style={styles.content}
                 refreshControl={<RefreshControl refreshing={loading} onRefresh={fetchData} />}
@@ -204,6 +215,13 @@ export default function SuperAdminDashboard() {
                     </View>
                 </KeyboardAvoidingView>
             </Modal>
+
+            <BroadcastModal
+                visible={broadcastModalVisible}
+                onClose={() => setBroadcastModalVisible(false)}
+                userRole="super_admin"
+                userId={user?.id}
+            />
         </View>
     );
 }

@@ -18,6 +18,7 @@ import {
 import ViewShot from 'react-native-view-shot';
 import * as Clipboard from 'expo-clipboard';
 import { supabase } from '../../../lib/supabase';
+import BroadcastModal from '../../../components/BroadcastModal';
 
 type Student = { id: string; name: string; code?: string };
 
@@ -143,6 +144,14 @@ export default function ClassDetailScreen() {
   const today = new Date().toISOString().split('T')[0];
   const [selectedDate, setSelectedDate] = useState<string>(today);
   const [isExporting, setIsExporting] = useState(false);
+  const [broadcastModalVisible, setBroadcastModalVisible] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    supabase.auth.getUser().then(({ data }) => {
+      if (data?.user) setCurrentUserId(data.user.id);
+    });
+  }, []);
 
   // Hangi öğrencinin not girişinin açık olduğunu tutan state
   const [activeNoteStudent, setActiveNoteStudent] = useState<string | null>(null);
@@ -759,6 +768,10 @@ export default function ClassDetailScreen() {
 
           <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#f59e0b' }]} onPress={exportDailyImage}>
             <Text style={styles.actionBtnText}>Paylaş</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#6366f1' }]} onPress={() => setBroadcastModalVisible(true)}>
+            <Text style={styles.actionBtnText}>📢 Duyuru</Text>
           </TouchableOpacity>
           
           {activeTab === 'grades' && (
@@ -1478,7 +1491,13 @@ export default function ClassDetailScreen() {
         </View>
       </Modal>
     </View>
-  </KeyboardAvoidingView>
+      <BroadcastModal
+        visible={broadcastModalVisible}
+        onClose={() => setBroadcastModalVisible(false)}
+        userRole="teacher"
+        userId={currentUserId}
+      />
+    </KeyboardAvoidingView>
   );
 }
 

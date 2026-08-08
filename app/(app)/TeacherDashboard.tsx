@@ -4,6 +4,8 @@ import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, Text, Touchabl
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
 
+import BroadcastModal from '../../components/BroadcastModal';
+
 type ClassItem = {
     id: string;
     name: string;
@@ -14,6 +16,7 @@ export default function TeacherDashboard() {
     const { user } = useAuth();
     const [classes, setClasses] = useState<ClassItem[]>([]);
     const [loading, setLoading] = useState(true);
+    const [broadcastModalVisible, setBroadcastModalVisible] = useState(false);
 
     const fetchClasses = async () => {
         setLoading(true);
@@ -53,6 +56,14 @@ export default function TeacherDashboard() {
 
     return (
         <View style={styles.container}>
+            {/* Broadcast Action Button */}
+            <TouchableOpacity 
+                style={styles.broadcastBtn}
+                onPress={() => setBroadcastModalVisible(true)}
+            >
+                <Text style={styles.broadcastBtnText}>📢 Toplu Duyuru Gönder</Text>
+            </TouchableOpacity>
+
             {loading && classes.length === 0 ? (
                 <ActivityIndicator size="large" color="#4f46e5" style={{ marginTop: 20 }} />
             ) : (
@@ -67,12 +78,33 @@ export default function TeacherDashboard() {
                     }
                 />
             )}
+
+            <BroadcastModal
+                visible={broadcastModalVisible}
+                onClose={() => setBroadcastModalVisible(false)}
+                userRole="teacher"
+                userId={user?.id}
+            />
         </View>
     );
 }
 
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: '#f8fafc' },
+    broadcastBtn: {
+        backgroundColor: '#4f46e5',
+        marginHorizontal: 16,
+        marginTop: 16,
+        paddingVertical: 14,
+        borderRadius: 14,
+        alignItems: 'center',
+        shadowColor: '#4f46e5',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.2,
+        shadowRadius: 8,
+        elevation: 3,
+    },
+    broadcastBtnText: { color: '#ffffff', fontSize: 15, fontWeight: '700' },
     listContainer: { padding: 16 },
     card: {
         backgroundColor: 'white',

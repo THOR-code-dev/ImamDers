@@ -142,6 +142,15 @@ export default function App() {
   const [studentClassId, setStudentClassId] = useState('');
   const [savingStudent, setSavingStudent] = useState(false);
 
+  // Broadcast Modal State
+  const [broadcastModal, setBroadcastModal] = useState(false);
+  const [broadcastScope, setBroadcastScope] = useState<'everyone' | 'school' | 'class'>('school');
+  const [broadcastSchoolId, setBroadcastSchoolId] = useState('');
+  const [broadcastClassId, setBroadcastClassId] = useState('');
+  const [broadcastTitle, setBroadcastTitle] = useState('');
+  const [broadcastMessage, setBroadcastMessage] = useState('');
+  const [sendingBroadcast, setSendingBroadcast] = useState(false);
+
   // Auth Listener
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -806,6 +815,94 @@ export default function App() {
     return matchesSearch && matchesRole && matchesSchool;
   });
 
+  const handleSendBroadcast = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!broadcastTitle.trim() || !broadcastMessage.trim()) {
+      alert('Lütfen duyuru başlığı ve mesajını doldurun.');
+      return;
+    }
+
+    setSendingBroadcast(true);
+    try {
+      let targetParents: { parent_id: string; student_id?: string }[] = [];
+
+      if (broadcastScope === 'everyone') {
+        const { data: pData } = await supabase.from('profiles').select('id').eq('role', 'parent');
+        if (pData) {
+          targetParents = pData.map(p => ({ parent_id: p.id }));
+        }
+      } else if (broadcastScope === 'school') {
+        const targetSchoolId = broadcastSchoolId || (userProfile?.assigned_schools?.[0]?.id || schools[0]?.id);
+        if (!targetSchoolId) {
+          alert('Lütfen bir okul seçin.');
+          setSendingBroadcast(false);
+          return;
+        }
+        const { data: schoolClasses } = await supabase.from('classes').select('id').eq('school_id', targetSchoolId);
+        const classIds = schoolClasses?.map(c => c.id) || [];
+        if (classIds.length > 0) {
+          const { data: stdData } = await supabase.from('students').select('id').in('class_id', classIds);
+          const studentIds = stdData?.map(s => s.id) || [];
+          if (studentIds.length > 0) {
+            const { data: pLinks } = await supabase.from('student_parents').select('parent_id, student_id').in('student_id', studentIds);
+            if (pLinks) targetParents = pLinks;
+          }
+        }
+      } else if (broadcastScope === 'class') {
+        const targetClassId = broadcastClassId || classes[0]?.id;
+        if (!targetClassId) {
+          alert('Lütfen bir sınıf seçin.');
+          setSendingBroadcast(false);
+          return;
+        }
+        const { data: stdData } = await supabase.from('students').select('id').eq('class_id', targetClassId);
+        const studentIds = stdData?.map(s => s.id) || [];
+        if (studentIds.length > 0) {
+          const { data: pLinks } = await supabase.from('student_parents').select('parent_id, student_id').in('student_id', studentIds);
+          if (pLinks) targetParents = pLinks;
+        }
+      }
+
+      if (targetParents.length === 0) {
+        alert('Seçilen kapsama ait bildirim gönderilecek veli bulunamadı.');
+        setSendingBroadcast(false);
+        return;
+      }
+
+      const uniqueTargetsMap: Record<string, any> = {};
+      targetParents.forEach(t => {
+        const key = `${t.parent_id}-${t.student_id || ''}`;
+        if (!uniqueTargetsMap[key]) {
+          uniqueTargetsMap[key] = {
+            sender_id: userProfile?.id,
+            parent_id: t.parent_id,
+            student_id: t.student_id || null,
+            title: broadcastTitle.trim(),
+            message: broadcastMessage.trim(),
+            is_read: false
+          };
+        }
+      });
+
+      const toInsert = Object.values(uniqueTargetsMap);
+
+      const { error } = await supabase.from('notifications').insert(toInsert);
+      if (error) {
+        alert('Duyuru gönderilemedi: ' + error.message);
+      } else {
+        alert(`Duyuru başarıyla ${toInsert.length} veliye gönderildi ve bildirimler tetiklendi!`);
+        setBroadcastModal(false);
+        setBroadcastTitle('');
+        setBroadcastMessage('');
+        fetchData();
+      }
+    } catch (err: any) {
+      alert('Hata: ' + err.message);
+    } finally {
+      setSendingBroadcast(false);
+    }
+  };
+
   // Rendering Loading Screen
   if (loading) {
     return (
@@ -1035,7 +1132,14 @@ export default function App() {
                   <div className="table-card">
                     <div className="table-header">
                       <h3 className="table-title">Son Gönderilen 5 Veli Bildirimi</h3>
-                      <button className="btn btn-secondary btn-sm" onClick={() => setActiveTab('notifications')}>Tümünü & Filtreleri Gör</button>
+                      <div style={{ display: 'flex', gap: '8px' }}>
+                        <button className="btn btn-primary btn-sm" onClick={() => {
+                          if (schools.length > 0) setBroadcastSchoolId(schools[0].id);
+                          if (classes.length > 0) setBroadcastClassId(classes[0].id);
+                          setBroadcastModal(true);
+                        }}>📢 Toplu Duyuru Gönder</button>
+                        <button className="btn btn-secondary btn-sm" onClick={() => setActiveTab('notifications')}>Tümünü & Filtreleri Gör</button>
+                      </div>
                     </div>
                     <div className="table-container">
                       <table>
@@ -1439,6 +1543,17 @@ export default function App() {
               {/* TAB 6: NOTIFICATIONS */}
               {activeTab === 'notifications' && (
                 <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '12px' }}>
+                    <h3 style={{ margin: 0, fontSize: '18px', color: '#1e293b', fontWeight: 'bold' }}>Gönderilen Bildirim Raporları & Duyurular</h3>
+                    <button className="btn btn-primary" onClick={() => {
+                      if (schools.length > 0) setBroadcastSchoolId(schools[0].id);
+                      if (classes.length > 0) setBroadcastClassId(classes[0].id);
+                      setBroadcastModal(true);
+                    }}>
+                      📢 Toplu Duyuru & Bildirim Gönder
+                    </button>
+                  </div>
+
                   {/* Search & Filter Bar */}
                   <div className="filter-bar">
                     <div className="filter-item filter-item-search">
@@ -1887,6 +2002,108 @@ export default function App() {
                 <button type="button" className="btn btn-secondary" onClick={() => setCredentialModal(null)}>İptal</button>
                 <button type="submit" className="btn btn-primary" disabled={savingCredentials}>
                   {savingCredentials ? 'Güncelleniyor...' : 'Bilgileri Güncelle'}
+                </button>
+              </footer>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* MODAL: BROADCAST ANNOUNCEMENT */}
+      {broadcastModal && (
+        <div className="modal-overlay">
+          <div className="modal-content" style={{ maxWidth: '560px' }}>
+            <header className="modal-header">
+              <h3 className="modal-title">📢 Toplu Duyuru & Bildirim Gönder</h3>
+              <button className="btn btn-secondary btn-sm" onClick={() => setBroadcastModal(false)} style={{ minWidth: 'auto', padding: '4px 8px' }}>✕</button>
+            </header>
+            <form onSubmit={handleSendBroadcast}>
+              <div className="modal-body">
+                <div className="form-group">
+                  <label className="form-label">Duyuru Kapsamı (Hedef)</label>
+                  <select 
+                    className="form-control"
+                    value={broadcastScope}
+                    onChange={(e: any) => {
+                      setBroadcastScope(e.target.value);
+                      if (e.target.value === 'school' && schools.length > 0) {
+                        setBroadcastSchoolId(schools[0].id);
+                      }
+                      if (e.target.value === 'class' && classes.length > 0) {
+                        setBroadcastClassId(classes[0].id);
+                      }
+                    }}
+                  >
+                    {userProfile?.role === 'super_admin' && (
+                      <option value="everyone">🌐 Tüm Uygulama (Sisteme Kayıtlı Tüm Veliler)</option>
+                    )}
+                    <option value="school">🏫 Okul Geneli (Seçilen Okuldaki Tüm Veliler)</option>
+                    <option value="class">📂 Sınıf Geneli (Seçilen Sınıftaki Veliler)</option>
+                  </select>
+                </div>
+
+                {broadcastScope === 'school' && (
+                  <div className="form-group">
+                    <label className="form-label">Hedef Okul</label>
+                    <select 
+                      className="form-control"
+                      value={broadcastSchoolId}
+                      onChange={e => setBroadcastSchoolId(e.target.value)}
+                      required
+                    >
+                      <option value="">Okul Seçin...</option>
+                      {schools.map(s => (
+                        <option key={s.id} value={s.id}>{s.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {broadcastScope === 'class' && (
+                  <div className="form-group">
+                    <label className="form-label">Hedef Sınıf</label>
+                    <select 
+                      className="form-control"
+                      value={broadcastClassId}
+                      onChange={e => setBroadcastClassId(e.target.value)}
+                      required
+                    >
+                      <option value="">Sınıf Seçin...</option>
+                      {classes.map(c => (
+                        <option key={c.id} value={c.id}>{c.name} ({c.school_name})</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="form-group">
+                  <label className="form-label">Duyuru Başlığı</label>
+                  <input 
+                    type="text" 
+                    className="form-control"
+                    placeholder="Örn: Velilerimizin Dikkatine / Okul Genel Duyurusu"
+                    value={broadcastTitle}
+                    onChange={e => setBroadcastTitle(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Duyuru Mesajı</label>
+                  <textarea 
+                    className="form-control"
+                    rows={4}
+                    placeholder="İletilecek duyuru mesajını buraya yazın..."
+                    value={broadcastMessage}
+                    onChange={e => setBroadcastMessage(e.target.value)}
+                    required
+                    style={{ resize: 'vertical' }}
+                  />
+                </div>
+              </div>
+              <footer className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={() => setBroadcastModal(false)}>İptal</button>
+                <button type="submit" className="btn btn-primary" disabled={sendingBroadcast}>
+                  {sendingBroadcast ? 'Gönderiliyor...' : '📢 Duyuruyu Gönder'}
                 </button>
               </footer>
             </form>
